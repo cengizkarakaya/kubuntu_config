@@ -110,3 +110,29 @@ rm "$XDG_DATA_HOME/applications/$desktop_id" "$XDG_DATA_HOME/flatpak/exports/sha
 if bash "$ROOT/plasma/shortcuts.sh" --calculator-only; then exit 1; fi
 [[ ! -s "$CALC_WRITES" ]]
 echo '[PASS] Qalculate! Calculator mapping, idempotency, conflict and stale-launcher guards (mocked)'
+
+# Test KVitals metadata and stored panel inspection without a running Plasma.
+mkdir -p "$XDG_DATA_HOME/plasma/plasmoids/org.kde.plasma.kvitals"
+kv_meta="$XDG_DATA_HOME/plasma/plasmoids/org.kde.plasma.kvitals/metadata.json"
+kv_config="$XDG_CONFIG_HOME/plasma-org.kde.plasma.desktop-appletsrc"
+printf '%s\n' '{"KPlugin":{"Id":"org.kde.plasma.kvitals","Version":"3.4.0","License":"GPL-3.0"},"KPackageStructure":"Plasma/Applet"}' > "$kv_meta"
+cat > "$kv_config" <<'EOF'
+[Containments][2]
+plugin=org.kde.panel
+[Containments][2][Applets][5]
+plugin=org.kde.plasma.kvitals
+[Containments][2][Applets][5][Configuration][General]
+plugin=ignored
+EOF
+cp "$kv_config" "$temp/kv-original"
+bash "$ROOT/plasma/kvitals.sh" --check
+cmp -s "$kv_config" "$temp/kv-original"
+printf '[Containments][2][Applets][6]\nplugin=org.kde.plasma.kvitals\n' >> "$kv_config"
+if bash "$ROOT/plasma/kvitals.sh" --check; then exit 1; fi
+cp "$temp/kv-original" "$kv_config"
+sed -i 's/plugin=org.kde.panel/plugin=org.kde.plasma.folder/' "$kv_config"
+if bash "$ROOT/plasma/kvitals.sh" --check; then exit 1; fi
+cp "$temp/kv-original" "$kv_config"
+sed -i 's/3.4.0/0.0.0/' "$kv_meta"
+if bash "$ROOT/plasma/kvitals.sh" --check; then exit 1; fi
+echo '[PASS] KVitals metadata, duplicate and non-panel guards (synthetic layout)'

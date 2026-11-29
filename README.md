@@ -77,6 +77,7 @@ and [command guide](docs/commands.md) for recovery, cancellation and logs.
 | Reinstallation | [Post-format guide](docs/reinstall-2026.md) |
 | KDE menus | [Launcher layout and portable snapshots](docs/application-launcher-layout.md) |
 | Native KWin and shortcuts | [Shortcuts](plasma/shortcuts.md) |
+| Optional panel monitoring | [KVitals](plasma/kvitals.md) |
 | Arch parity | [Arch configuration parity](docs/arch-parity.md) |
 | Host hardware and monitors | [Optional host configuration](hosts/README.md), [hardware diagnostics](docs/hardware-diagnostics.md) |
 | Dual boot and USB preparation | [Ventoy](docs/ventoy.md), [dual boot constraints](docs/workstation-reference.md#host-constraints-and-dual-boot) |

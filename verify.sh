@@ -136,6 +136,11 @@ if has kreadconfig6; then
   fi
 fi
 if ((SKIP_PLASMA==0)); then
+  if bash "$ROOT/plasma/kvitals.sh" --check >/dev/null; then
+    ok widget 'KVitals reviewed metadata and stored panel instance'
+  else
+    warn widget 'Optional KVitals needs review; see plasma/kvitals.md'
+  fi
   if [[ ! -d "${XDG_DATA_HOME:-$HOME/.local/share}/kwin/scripts/polonium" ]]; then
     ok tiling 'No user-installed Polonium KWin script'
   else
