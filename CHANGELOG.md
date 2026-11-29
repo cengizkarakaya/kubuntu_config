@@ -4,6 +4,12 @@ Changes to repository configuration and tooling are recorded here. This is not a
 
 ## Unreleased
 
+### Optional panel monitoring
+
+- Document the reviewed KVitals 3.4.0 source pin, private panel recovery and
+  portable display preferences; add a read-only advisory metadata/layout check.
+  Do not modify live panels or install/upgrade widgets during bootstrap or sysup.
+
 ### Qalculate! Qt
 
 - Track the user-scope stable Flathub GUI through the existing bootstrap,

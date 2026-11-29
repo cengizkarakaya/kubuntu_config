@@ -169,3 +169,7 @@ the live menu before writing, and the launchers use Alacritty so sudo
 prompts remain interactive. Do not run the installer from bootstrap
 or with sudo. Back up `~/Workspaces/Robotics/ros-gui-config` privately.
 Full steps in `docs/ros2-gui-launchers.md`.
+
+## Optional panel monitoring
+
+Recover KVitals and portable display preferences using the [KVitals guide](../plasma/kvitals.md). Keep exact panel and profile state in private backups; verify the live widget manually.
