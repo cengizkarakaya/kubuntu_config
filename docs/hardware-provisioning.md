@@ -2,7 +2,10 @@
 
 Run on a freshly installed, supported Kubuntu desktop before workstation apps.
 The normal bootstrap (including core-only) refreshes signed APT metadata,
-installs the minimal Ubuntu detection tools, then runs the hardware gate.
+requires the minimal Ubuntu detection tools, then runs the hardware gate.
+If absent, review and install `ubuntu-drivers-common`, `python3-apt`, `mokutil`
+and `kmod` from the official Ubuntu archive before retrying. The hardware gate
+writes directly to the local terminal, not the general bootstrap log.
 No AI agent may bypass the gate or answer its human confirmation prompts.
 
 Standalone read-only plan (after the detector prerequisites are installed and
@@ -32,7 +35,8 @@ Do not run concurrent APT, sysup or bootstrap operations.
   packages and Mesa for Intel/AMD GPUs; preserve i386 graphics support when
   that architecture is already enabled. Do not enable new architectures.
 - Use the APT candidate only if its published origins are trusted Ubuntu
-  release, updates or security pockets. Reject proposed, PPAs, mixed origins,
+  release, updates or security pockets on official Ubuntu archive hosts.
+  Other mirrors require separate review. Reject proposed, PPAs, mixed origins,
   downgrades, broken dependencies and ambiguous recommendations. APT metadata
   trust depends on the host's correctly configured sources and keyrings.
 - Review exact simulated packages including dependencies, require interactive
@@ -42,6 +46,9 @@ Do not run concurrent APT, sysup or bootstrap operations.
 - Never flash BIOS, SSD or other device firmware, change Secure Boot settings,
   partitions, GRUB or EFI manually, or enroll a MOK automatically. Ubuntu's
   package maintainer scripts may update initramfs/boot entries normally.
+  With Secure Boot enabled or unknown, changed NVIDIA driver packages require
+  an available Ubuntu prebuilt module for the running kernel; DKMS changes stop
+  for manual review. Verify actual signatures and boot after installation.
   Check vendor firmware separately (fwupdmgr get-updates where supported).
 - Any hardware package changes stop bootstrap before application setup. Reboot,
   complete physical MOK enrollment if prompted, then rerun the same bootstrap

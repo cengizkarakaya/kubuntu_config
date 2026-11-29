@@ -11,17 +11,21 @@ from pathlib import Path
 PACKAGE = re.compile(r"[a-z0-9][a-z0-9+.-]*(?::[a-z0-9-]+)?")
 NVIDIA = re.compile(r"nvidia-driver-([0-9]+)(-server)?(-open)?")
 KERNEL = re.compile(r"linux-(?:(?:image|headers)-)?(?:generic|lowlatency|virtual|oem)(?:-[a-z0-9.]+)*")
-ENV = dict(os.environ, LC_ALL="C", PATH="/usr/sbin:/usr/bin:/sbin:/bin")
+ENV = {"LC_ALL": "C", "PATH": "/usr/sbin:/usr/bin:/sbin:/bin",
+       "HOME": str(Path.home()), "TERM": os.environ.get("TERM", "dumb")}
 BUSES = ("pci", "usb", "platform", "acpi", "i2c", "spi", "hid", "virtio",
          "sdio", "mmc", "auxiliary", "serio", "thunderbolt", "soundwire",
          "pnp", "amba", "mdio", "firewire", "vmbus")
-APT = ["/usr/bin/apt-get", "-o", "APT::Get::AllowUnauthenticated=false"]
+APT = ["/usr/bin/apt-get", "-o", "APT::Get::AllowUnauthenticated=false",
+       "-o", "Acquire::AllowInsecureRepositories=false",
+       "-o", "Acquire::AllowDowngradeToInsecureRepositories=false"]
 
 
 def run(args, capture=True):
     return subprocess.run(args, env=ENV, text=True, check=False,
                           stdout=subprocess.PIPE if capture else None,
-                          stderr=subprocess.PIPE if capture else None)
+                          stderr=subprocess.PIPE if capture else None,
+                          timeout=60 if capture else None)
 
 
 def checked(args):
@@ -119,7 +123,11 @@ def official(version, codename):
     pockets = {codename, codename + "-updates", codename + "-security"}
     origins = [o for o in version.origins if o.archive != "now"]
     return bool(origins) and all(o.trusted and o.origin == "Ubuntu"
-                                 and o.archive in pockets for o in origins)
+                                 and o.archive in pockets and official_site(o.site) for o in origins)
+
+
+def official_site(site):
+    return bool(re.fullmatch(r"(?:[a-z]{2}\.)?archive\.ubuntu\.com|security\.ubuntu\.com|ports\.ubuntu\.com", site or ""))
 
 
 def get_candidate(cache, name, codename, compare):
@@ -149,12 +157,14 @@ def simulation_changes(output):
     return changes
 
 
-def simulate(targets, cache, codename, compare):
+def simulate(targets, cache, codename, compare, secure_boot="unknown"):
     result = run(APT + ["-s", "--no-remove", "install"] + targets)
     if result.returncode:
         raise RuntimeError("APT no-removal simulation failed; review conflicts locally (including NVIDIA branch migrations)")
     changes = simulation_changes(result.stdout)
     for name, version in changes.items():
+        if secure_boot != "disabled" and ("-dkms" in name or name.startswith("dkms")):
+            raise RuntimeError("DKMS change with Secure Boot enabled/unknown requires manual review")
         pkg = get_candidate(cache, name, codename, compare)
         if pkg.candidate.version != version:
             raise RuntimeError(f"{name}: simulated version differs from verified candidate")
@@ -190,6 +200,18 @@ def choose_packages(cache, graphics, recommended, foreign_arches):
             names.update(f"libnvidia-{lib}-{branch}:i386" for lib in
                          ("gl", "compute", "decode", "encode", "fbc1"))
     return sorted(names), nvidia
+
+
+def signed_module_targets(cache, nvidia, state, kernel):
+    if state == "disabled":
+        return []
+    names = []
+    for driver in nvidia:
+        name = "linux-modules-nvidia-" + driver.removeprefix("nvidia-driver-") + "-" + kernel
+        if name not in cache or cache[name].candidate is None:
+            raise RuntimeError("No Ubuntu prebuilt NVIDIA module for running kernel; manual Secure Boot review required")
+        names.append(name)
+    return names
 
 
 def verify_graphics(graphics, nvidia, cache):
@@ -248,6 +270,8 @@ def main():
     marker = Path.home() / ".local/state/kubuntu-config/hardware-reboot"
     if not boot:
         raise RuntimeError("Cannot determine current boot")
+    if args.apply and (not sys.stdin.isatty() or not sys.stdout.isatty()):
+        raise RuntimeError("Use a private interactive terminal; do not pipe hardware output into logs")
     if args.apply and (read(marker) == boot or Path("/run/reboot-required").exists()):
         raise RuntimeError("Reboot before proceeding with hardware provisioning")
     if args.apply and marker.exists():
@@ -261,7 +285,7 @@ def main():
     graphics, reviews = inventory()
     print("CPU microcode, installed kernel flavor, Linux firmware and applicable graphics packages will be checked.")
     sb = checked(["/usr/bin/mokutil", "--sb-state"]) if Path("/sys/firmware/efi").exists() else "Legacy BIOS"
-    state = "enabled" if "SecureBoot enabled" in sb else "disabled" if "SecureBoot disabled" in sb else "unknown/legacy"
+    state = "enabled" if "SecureBoot enabled" in sb else "disabled" if "SecureBoot disabled" in sb else "disabled" if sb == "Legacy BIOS" else "unknown"
     print(f"Secure Boot: {state}; never disable it. DKMS/MOK enrollment may require physical interaction.")
     output = checked(["/usr/bin/ubuntu-drivers", "devices"])
     recommended = recommendations(output)
@@ -273,6 +297,9 @@ def main():
         raise RuntimeError("APT reports broken dependencies")
     foreign = checked(["/usr/bin/dpkg", "--print-foreign-architectures"]).split()
     names, nvidia = choose_packages(cache, graphics, recommended, foreign)
+    changing = {n for n in nvidia if n not in cache or not cache[n].installed
+                or not cache[n].candidate or cache[n].installed.version != cache[n].candidate.version}
+    names = sorted(set(names) | set(signed_module_targets(cache, changing, state, os.uname().release)))
     targets = []
     for name in names:
         pkg = get_candidate(cache, name, codename, apt_pkg.version_compare)
@@ -287,7 +314,7 @@ def main():
             print("  " + item)
     print("Device BIOS/SSD/UEFI firmware: report/manual only; use fwupdmgr get-updates privately if available.")
     if targets:
-        changes = simulate(targets, cache, codename, apt_pkg.version_compare)
+        changes = simulate(targets, cache, codename, apt_pkg.version_compare, state)
         if not changes:
             raise RuntimeError("APT produced no changes for missing/outdated targets")
         for name, version in sorted(changes.items()):
@@ -297,11 +324,11 @@ def main():
             return 0
         confirm("Review the entire no-removal package plan, Secure Boot/MOK and recovery access.")
         fresh = apt.Cache()
-        if simulate(targets, fresh, codename, apt_pkg.version_compare) != changes:
+        if simulate(targets, fresh, codename, apt_pkg.version_compare, state) != changes:
             raise RuntimeError("APT plan changed since review; retry")
         # Pin every changed package version, and let APT independently refuse removals.
         pinned = sorted(set(targets) | {f"{n}={v}" for n, v in changes.items()})
-        if simulate(pinned, fresh, codename, apt_pkg.version_compare) != changes:
+        if simulate(pinned, fresh, codename, apt_pkg.version_compare, state) != changes:
             raise RuntimeError("Pinned APT transaction differs from reviewed plan")
         save_marker(marker, boot)
         result = run(["/usr/bin/sudo"] + APT + ["--no-remove", "install"] + pinned, capture=False)
@@ -344,6 +371,6 @@ def main():
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except (RuntimeError, OSError, EOFError, KeyboardInterrupt) as error:
+    except (RuntimeError, OSError, EOFError, KeyboardInterrupt, subprocess.TimeoutExpired, ImportError) as error:
         print(f"[HARDWARE STOP] {error}", file=sys.stderr)
         sys.exit(1)

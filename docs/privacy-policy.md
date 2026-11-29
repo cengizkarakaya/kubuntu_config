@@ -72,3 +72,8 @@ push; inspect and fetch before retrying. Deleting refs transfers no new objects.
 This is a local safety net, not a security boundary: hooks can be bypassed
 or disabled, and other clones need their own installation. Never use
 --no-verify to evade a finding. It does not replace a full secret/history audit.
+
+Hardware provisioning output is local-only. Never publish hardware models,
+device IDs, driver inventory or reports in Git, PRs, issues or CI artifacts.
+Designated hardware report paths are rejected; arbitrary text still needs
+manual privacy review.

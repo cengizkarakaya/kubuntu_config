@@ -52,8 +52,15 @@ stage() {
   echo "[OK] $CURRENT_STAGE"
 }
 stage 'APT metadata for hardware' sudo apt-get update --error-on=any
-stage 'Hardware detection prerequisites' sudo apt-get --no-remove install ubuntu-drivers-common python3-apt mokutil
-stage 'Hardware provisioning (interactive; reboot if changed)' /usr/bin/python3 "$ROOT/scripts/hardware-provision.py" --apply
+CURRENT_STAGE='Hardware provisioning (interactive; reboot if changed)'
+# Keep device inventory and transaction details out of the general log.
+[[ -t 0 ]] && [[ -w /dev/tty ]] || { echo '[FAIL] Private interactive terminal required.' >&2; exit 1; }
+for tool in /usr/bin/ubuntu-drivers /usr/bin/mokutil /usr/sbin/modprobe; do
+  [[ -x "$tool" ]] || { echo '[FAIL] Hardware detector prerequisites missing; see docs/hardware-provisioning.md.' >&2; exit 1; }
+done
+/usr/bin/python3 -c 'import apt, apt_pkg'
+/usr/bin/python3 "$ROOT/scripts/hardware-provision.py" --apply </dev/tty >/dev/tty 2>&1
+echo '[OK] Hardware gate completed; details remain in the local terminal.'
 stage 'APT prerequisites and cache' sudo apt-get install -y ca-certificates curl gnupg git
 stage 'Brave browser' bash "$ROOT/scripts/install-brave.sh"
 command -v brave-browser >/dev/null || { echo '[FAIL] Brave was not installed' >&2; exit 1; }

@@ -31,7 +31,7 @@ driver : xserver-xorg-video-nouveau - distro free builtin
 
     def test_origin(self):
         def origin(name, archive, trusted=True):
-            return SimpleNamespace(origin=name, archive=archive, trusted=trusted)
+            return SimpleNamespace(origin=name, archive=archive, trusted=trusted, site="archive.ubuntu.com")
 
         for origins, expected in (
             ([origin("Ubuntu", "example-security")], True),
@@ -42,6 +42,20 @@ driver : xserver-xorg-video-nouveau - distro free builtin
             ([], False),
         ):
             self.assertEqual(HW.official(SimpleNamespace(origins=origins), "example"), expected)
+
+    def test_archive_sites(self):
+        self.assertTrue(HW.official_site("tr.archive.ubuntu.com"))
+        self.assertFalse(HW.official_site("archive.ubuntu.com.example.org"))
+        self.assertFalse(HW.official_site("example.org"))
+
+    def test_secure_boot_module(self):
+        driver = {"nvidia-driver-555-open"}
+        name = "linux-modules-nvidia-555-open-fixture"
+        cache = {name: SimpleNamespace(candidate=object())}
+        self.assertEqual(HW.signed_module_targets(cache, driver, "enabled", "fixture"), [name])
+        self.assertEqual(HW.signed_module_targets({}, driver, "disabled", "fixture"), [])
+        with self.assertRaises(RuntimeError):
+            HW.signed_module_targets({}, driver, "unknown", "fixture")
 
     def test_multi_gpu_inventory(self):
         with tempfile.TemporaryDirectory() as tmp:
