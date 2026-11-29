@@ -1,0 +1,308 @@
+#!/usr/bin/python3
+"""Early, interactive Ubuntu hardware provisioning; never flash device firmware."""
+import argparse
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+PACKAGE = re.compile(r"[a-z0-9][a-z0-9+.-]*(?::[a-z0-9-]+)?")
+NVIDIA = re.compile(r"nvidia-driver-([0-9]+)(-server)?(-open)?")
+KERNEL = re.compile(r"linux-(?:(?:image|headers)-)?(?:generic|lowlatency|virtual|oem)(?:-[a-z0-9.]+)*")
+ENV = dict(os.environ, LC_ALL="C", PATH="/usr/sbin:/usr/bin:/sbin:/bin")
+BUSES = ("pci", "usb", "platform", "acpi", "i2c", "spi", "hid", "virtio",
+         "sdio", "mmc", "auxiliary", "serio", "thunderbolt", "soundwire",
+         "pnp", "amba", "mdio", "firewire", "vmbus")
+APT = ["/usr/bin/apt-get", "-o", "APT::Get::AllowUnauthenticated=false"]
+
+
+def run(args, capture=True):
+    return subprocess.run(args, env=ENV, text=True, check=False,
+                          stdout=subprocess.PIPE if capture else None,
+                          stderr=subprocess.PIPE if capture else None)
+
+
+def checked(args):
+    result = run(args)
+    if result.returncode:
+        raise RuntimeError(f"{args[0]} failed (exit {result.returncode}); review locally")
+    return result.stdout
+
+
+def read(path):
+    try:
+        return path.read_text().strip()
+    except OSError:
+        return ""
+
+
+def inventory(root=Path("/sys")):
+    """Use kernel enumeration; never print serials, MACs, UUIDs or bus paths."""
+    reviews = []
+    graphics = []
+    for bus in BUSES:
+        devices = root / "bus" / bus / "devices"
+        if not devices.is_dir():
+            continue
+        count = bound = aliases = 0
+        for dev in sorted(devices.iterdir()):
+            alias = read(dev / "modalias")
+            driver = (dev / "driver").resolve().name if (dev / "driver").is_symlink() else ""
+            count += 1
+            bound += bool(driver)
+            aliases += bool(alias)
+            if bus == "pci":
+                vendor = read(dev / "vendor")
+                product = read(dev / "device")
+                cls = read(dev / "class")
+                if not all(re.fullmatch(r"0x[0-9a-fA-F]+", x) for x in (vendor, product, cls)):
+                    continue
+                if cls.startswith("0x03"):
+                    graphics.append((vendor, product, driver))
+                if alias and not driver and not cls.startswith(("0x06", "0x08")):
+                    reviews.append(f"PCI {vendor}:{product} class {cls}: no bound driver")
+        print(f"{bus}: {count} enumerated, {bound} driver-bound, {aliases} modaliases")
+    for name in ("block", "net", "sound", "bluetooth", "drm", "hwmon", "video4linux",
+                 "input", "power_supply", "tpm"):
+        directory = root / "class" / name
+        if directory.is_dir():
+            print(f"class {name}: {len(list(directory.iterdir()))} entries")
+    for vendor, product, driver in graphics:
+        print(f"GPU {vendor}:{product}: {driver or 'UNBOUND'}")
+    return graphics, reviews
+
+
+def recommendations(output):
+    """Parse Ubuntu's recommended flags per modalias, never pick biggest branch."""
+    groups = re.split(r"(?m)^==.*==\s*$", output)
+    selected = set()
+    for group in groups:
+        candidates = []
+        for line in group.splitlines():
+            if not re.match(r"\s*driver\s*:", line):
+                continue
+            value = line.split(":", 1)[1].strip()
+            pkg = value.split()[0] if value else ""
+            if not PACKAGE.fullmatch(pkg):
+                raise RuntimeError("Unrecognized ubuntu-drivers package output")
+            if re.search(r"\brecommended\s*$", value):
+                candidates.append(pkg)
+        if len(set(candidates)) > 1:
+            raise RuntimeError("Ambiguous Ubuntu driver recommendations; review manually")
+        selected.update(candidates)
+    return selected
+
+
+def official(version, codename):
+    pockets = {codename, codename + "-updates", codename + "-security"}
+    origins = [o for o in version.origins if o.archive != "now"]
+    return bool(origins) and all(o.trusted and o.origin == "Ubuntu"
+                                 and o.archive in pockets for o in origins)
+
+
+def get_candidate(cache, name, codename, compare):
+    if name not in cache or cache[name].candidate is None:
+        raise RuntimeError(f"No APT candidate for {name}; review Ubuntu repositories")
+    pkg = cache[name]
+    candidate = pkg.candidate
+    if not official(candidate, codename):
+        raise RuntimeError(f"{name}: candidate is not exclusively from trusted Ubuntu release pockets")
+    if pkg.installed and compare(candidate.version, pkg.installed.version) < 0:
+        raise RuntimeError(f"{name}: automatic downgrade prohibited")
+    return pkg
+
+
+def simulation_changes(output):
+    """Fail closed on removals or an unrecognized APT install record."""
+    changes = {}
+    for line in output.splitlines():
+        if line.startswith(("Remv ", "Purg ")):
+            raise RuntimeError("APT would remove packages; manual migration required")
+        if not line.startswith("Inst "):
+            continue
+        match = re.match(r"^Inst (\S+)(?: \[[^\]]+\])? \((\S+)", line)
+        if not match or not PACKAGE.fullmatch(match[1]) or match[1] in changes:
+            raise RuntimeError("Unrecognized or duplicate APT simulation record")
+        changes[match[1]] = match[2]
+    return changes
+
+
+def simulate(targets, cache, codename, compare):
+    result = run(APT + ["-s", "--no-remove", "install"] + targets)
+    if result.returncode:
+        raise RuntimeError("APT no-removal simulation failed; review conflicts locally (including NVIDIA branch migrations)")
+    changes = simulation_changes(result.stdout)
+    for name, version in changes.items():
+        pkg = get_candidate(cache, name, codename, compare)
+        if pkg.candidate.version != version:
+            raise RuntimeError(f"{name}: simulated version differs from verified candidate")
+        if pkg.installed and compare(version, pkg.installed.version) < 0:
+            raise RuntimeError(f"{name}: simulated downgrade prohibited")
+    return changes
+
+
+def choose_packages(cache, graphics, recommended, foreign_arches):
+    names = {"linux-firmware"} | recommended
+    cpu = read(Path("/proc/cpuinfo"))
+    if "GenuineIntel" in cpu:
+        names.add("intel-microcode")
+    if "AuthenticAMD" in cpu:
+        names.add("amd64-microcode")
+    # Keep the installed kernel flavor and its signed Ubuntu update channel.
+    for pkg in cache:
+        name = pkg.name
+        if pkg.installed and (KERNEL.fullmatch(name) or name.startswith("linux-firmware-")):
+            names.add(name)
+    if any(v in ("0x8086", "0x1002") for v, _, _ in graphics):
+        names.update(("libgl1-mesa-dri", "libglx-mesa0", "libegl-mesa0", "mesa-vulkan-drivers"))
+        if "i386" in foreign_arches:
+            names.update(("libgl1-mesa-dri:i386", "libglx-mesa0:i386",
+                          "libegl-mesa0:i386", "mesa-vulkan-drivers:i386"))
+    nvidia = {p for p in recommended if NVIDIA.fullmatch(p)}
+    if len(nvidia) > 1:
+        raise RuntimeError("Multiple NVIDIA driver families recommended; manual compatibility review required")
+    for name in nvidia:
+        match = NVIDIA.fullmatch(name)
+        if "i386" in foreign_arches:
+            branch = match[1] + (match[2] or "")
+            names.update(f"libnvidia-{lib}-{branch}:i386" for lib in
+                         ("gl", "compute", "decode", "encode", "fbc1"))
+    return sorted(names), nvidia
+
+
+def verify_graphics(graphics, nvidia):
+    failures = []
+    for vendor, product, driver in graphics:
+        if vendor == "0x10de" and nvidia and driver != "nvidia":
+            failures.append(f"NVIDIA {product}: recommended proprietary/open NVIDIA module not active")
+        elif vendor == "0x1002" and driver not in ("amdgpu", "radeon"):
+            failures.append(f"AMD {product}: expected native graphics driver not active")
+        elif vendor == "0x8086" and driver not in ("i915", "xe"):
+            failures.append(f"Intel {product}: expected native graphics driver not active")
+        elif not driver:
+            failures.append(f"GPU {vendor}:{product}: no bound driver")
+    if nvidia:
+        result = run(["/usr/bin/nvidia-smi", "--query-gpu=driver_version", "--format=csv,noheader"])
+        branch = NVIDIA.fullmatch(next(iter(nvidia)))[1]
+        versions = result.stdout.splitlines()
+        if result.returncode or not versions or any(v.strip().split(".")[0] != branch for v in versions):
+            failures.append("NVIDIA userspace/kernel driver branch not verified")
+    return failures
+
+
+def confirm(message):
+    if not sys.stdin.isatty():
+        raise RuntimeError("Interactive human review required; no automatic approval")
+    if input(message + " Type YES to continue: ").strip() != "YES":
+        raise RuntimeError("Hardware plan declined; bootstrap stopped")
+
+
+def save_marker(marker, boot):
+    marker.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", dir=marker.parent, delete=False) as handle:
+        handle.write(boot + "\n")
+        temporary = Path(handle.name)
+    temporary.replace(marker)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    modes = parser.add_mutually_exclusive_group(required=True)
+    modes.add_argument("--plan", action="store_true")
+    modes.add_argument("--apply", action="store_true")
+    args = parser.parse_args()
+    if os.geteuid() == 0:
+        raise RuntimeError("Run as the desktop user, never root")
+    info = os.freedesktop_os_release()
+    codename = info.get("VERSION_CODENAME", "")
+    if info.get("ID") != "ubuntu" or not codename:
+        raise RuntimeError("Ubuntu-based Kubuntu required")
+    boot = read(Path("/proc/sys/kernel/random/boot_id"))
+    marker = Path.home() / ".local/state/kubuntu-config/hardware-reboot"
+    if not boot:
+        raise RuntimeError("Cannot determine current boot")
+    if args.apply and (read(marker) == boot or Path("/run/reboot-required").exists()):
+        raise RuntimeError("Reboot before proceeding with hardware provisioning")
+    if args.apply and marker.exists():
+        marker.unlink()
+    if checked(["/usr/bin/dpkg", "--audit"]).strip():
+        raise RuntimeError("Incomplete dpkg transaction; repair before provisioning")
+
+    import apt
+    import apt_pkg
+
+    graphics, reviews = inventory()
+    print("CPU microcode, installed kernel flavor, Linux firmware and applicable graphics packages will be checked.")
+    sb = checked(["/usr/bin/mokutil", "--sb-state"]) if Path("/sys/firmware/efi").exists() else "Legacy BIOS"
+    state = "enabled" if "SecureBoot enabled" in sb else "disabled" if "SecureBoot disabled" in sb else "unknown/legacy"
+    print(f"Secure Boot: {state}; never disable it. DKMS/MOK enrollment may require physical interaction.")
+    output = checked(["/usr/bin/ubuntu-drivers", "devices"])
+    recommended = recommendations(output)
+    print("Ubuntu recommended packages:", ", ".join(sorted(recommended)) or "none")
+    if any(v == "0x10de" for v, _, _ in graphics) and not any(NVIDIA.fullmatch(p) for p in recommended):
+        reviews.append("NVIDIA GPU has no Ubuntu-recommended NVIDIA package; inspect legacy/native support")
+    cache = apt.Cache()
+    if cache.broken_count:
+        raise RuntimeError("APT reports broken dependencies")
+    foreign = checked(["/usr/bin/dpkg", "--print-foreign-architectures"]).split()
+    names, nvidia = choose_packages(cache, graphics, recommended, foreign)
+    targets = []
+    for name in names:
+        pkg = get_candidate(cache, name, codename, apt_pkg.version_compare)
+        installed = pkg.installed.version if pkg.installed else None
+        candidate = pkg.candidate.version
+        print(f"{name}: installed={installed or 'missing'}; Ubuntu candidate={candidate}")
+        if installed != candidate:
+            targets.append(f"{name}={candidate}")
+    if reviews:
+        print("Manual review items (unbound PCI may be intentional):")
+        for item in reviews:
+            print("  " + item)
+    print("Device BIOS/SSD/UEFI firmware: report/manual only; use fwupdmgr get-updates privately if available.")
+    if targets:
+        changes = simulate(targets, cache, codename, apt_pkg.version_compare)
+        if not changes:
+            raise RuntimeError("APT produced no changes for missing/outdated targets")
+        for name, version in sorted(changes.items()):
+            print(f"  Proposed: {name}={version}")
+        if not args.apply:
+            print("PLAN ONLY: no packages changed; live verification pending.")
+            return 0
+        confirm("Review the entire no-removal package plan, Secure Boot/MOK and recovery access.")
+        fresh = apt.Cache()
+        if simulate(targets, fresh, codename, apt_pkg.version_compare) != changes:
+            raise RuntimeError("APT plan changed since review; retry")
+        # Pin every changed package version, and let APT independently refuse removals.
+        pinned = sorted(set(targets) | {f"{n}={v}" for n, v in changes.items()})
+        if simulate(pinned, fresh, codename, apt_pkg.version_compare) != changes:
+            raise RuntimeError("Pinned APT transaction differs from reviewed plan")
+        save_marker(marker, boot)
+        result = run(["/usr/bin/sudo"] + APT + ["--no-remove", "install"] + pinned, capture=False)
+        if result.returncode:
+            raise RuntimeError("Hardware APT transaction failed; inspect dpkg before reboot/retry")
+        after = apt.Cache()
+        for name, version in changes.items():
+            if name not in after or not after[name].installed or after[name].installed.version != version:
+                raise RuntimeError(f"Post-install package verification failed: {name}")
+        print("Hardware packages installed. Reboot, complete any MOK enrollment, then rerun bootstrap.")
+        return 75
+
+    failures = verify_graphics(graphics, nvidia)
+    for item in failures:
+        print("UNVERIFIED: " + item)
+    if args.apply and failures:
+        raise RuntimeError("GPU runtime verification failed; fix before software provisioning")
+    if args.apply and reviews:
+        confirm("Review unresolved hardware items locally before continuing.")
+    print("No selected package changes required. Graphics binding checks complete; physical device, Vulkan/OpenGL, Wi-Fi, audio and peripheral tests remain required.")
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (RuntimeError, OSError, EOFError, KeyboardInterrupt) as error:
+        print(f"[HARDWARE STOP] {error}", file=sys.stderr)
+        sys.exit(1)

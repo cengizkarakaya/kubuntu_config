@@ -1,0 +1,66 @@
+import importlib.util
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+ROOT = Path(__file__).resolve().parents[1]
+SPEC = importlib.util.spec_from_file_location("hardware", ROOT / "scripts/hardware-provision.py")
+HW = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(HW)
+
+
+class HardwareTests(unittest.TestCase):
+    def test_recommendation_not_highest(self):
+        data = """== /sys/devices/example ==
+driver : nvidia-driver-999 - distro non-free
+driver : nvidia-driver-555-open - distro non-free recommended
+driver : xserver-xorg-video-nouveau - distro free builtin
+"""
+        self.assertEqual(HW.recommendations(data), {"nvidia-driver-555-open"})
+
+    def test_ambiguous_recommendation(self):
+        with self.assertRaises(RuntimeError):
+            HW.recommendations("driver : a - recommended\ndriver : b - recommended\n")
+
+    def test_simulation(self):
+        self.assertEqual(HW.simulation_changes("Inst libfoo:i386 [1] (2 Ubuntu [i386])\n"), {"libfoo:i386": "2"})
+        for line in ("Remv unrelated [1]", "Purg unrelated [1]", "Inst -bad (2)", "Inst foo nonsense"):
+            with self.subTest(line=line), self.assertRaises(RuntimeError):
+                HW.simulation_changes(line)
+
+    def test_origin(self):
+        def origin(name, archive, trusted=True):
+            return SimpleNamespace(origin=name, archive=archive, trusted=trusted)
+
+        for origins, expected in (
+            ([origin("Ubuntu", "example-security")], True),
+            ([origin("Ubuntu", "example-proposed")], False),
+            ([origin("Ubuntu", "example", False)], False),
+            ([origin("PPA", "example")], False),
+            ([origin("Ubuntu", "example"), origin("PPA", "example")], False),
+            ([], False),
+        ):
+            self.assertEqual(HW.official(SimpleNamespace(origins=origins), "example"), expected)
+
+    def test_multi_gpu_inventory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for idx, vendor, driver in (("a", "0x8086", "i915"), ("b", "0x10de", "nouveau")):
+                dev = root / "bus/pci/devices" / idx
+                dev.mkdir(parents=True)
+                for name, val in (("vendor", vendor), ("device", "0x1234"), ("class", "0x030000"), ("modalias", "pci:fixture")):
+                    (dev / name).write_text(val)
+                (dev / "driver").symlink_to(root / driver)
+            graphics, review = HW.inventory(root)
+            self.assertEqual(graphics, [("0x8086", "0x1234", "i915"), ("0x10de", "0x1234", "nouveau")])
+            self.assertEqual(review, [])
+
+    def test_bootstrap_priority(self):
+        source = (ROOT / "bootstrap.sh").read_text()
+        self.assertLess(source.index("hardware-provision.py"), source.index("install-brave.sh"))
+        self.assertNotIn("hardware-provision.py", (ROOT / "scripts/sysup").read_text())
+
+
+if __name__ == "__main__":
+    unittest.main()

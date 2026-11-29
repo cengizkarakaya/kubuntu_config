@@ -7,7 +7,9 @@ See the [compatibility matrix](docs/compatibility.md) for actual verification
 limits, not a blanket support guarantee.
 
 **Safety:** Run as the ordinary desktop user. No automatic partitioning,
-EFI/GRUB, kernel, NVIDIA driver or firmware changes. This repository is public;
+manual EFI/GRUB changes or device firmware flashing. Reviewed Ubuntu kernel,
+GPU driver, microcode and Linux firmware package changes are handled by the
+mandatory early [hardware gate](docs/hardware-provisioning.md). This repository is public;
 never commit personal backups, secrets or unreviewed exports.
 
 ## Install on a fresh Kubuntu desktop
@@ -20,13 +22,14 @@ select Plasma (Wayland), ensure at least 8 GiB free space and reliable networkin
 sudo apt-get update && sudo apt-get install -y git
 git clone https://github.com/cengizkarakaya/kubuntu_config.git
 cd kubuntu_config
-bash bootstrap.sh --core-only     # prerequisites + Brave only
+bash bootstrap.sh --core-only     # hardware gate + prerequisites + Brave
 bash bootstrap.sh                 # core desktop, packages and native KDE
 bash bootstrap.sh --with-science  # optional signed science profile
 bash verify.sh
 bash scripts/version-audit.sh
 ```
 
+If hardware packages change, reboot and rerun the same command before apps.
 Bootstrap is fail-fast, uses an exclusive lock and records logs under
 `~/.local/state/kubuntu-config/`. Resolve failures before retrying; never
 run it with sudo. Use `--skip-plasma` on bootstrap and verify to preserve
@@ -79,7 +82,7 @@ and [command guide](docs/commands.md) for recovery, cancellation and logs.
 | Native KWin and shortcuts | [Shortcuts](plasma/shortcuts.md) |
 | Optional panel monitoring | [KVitals](plasma/kvitals.md) |
 | Arch parity | [Arch configuration parity](docs/arch-parity.md) |
-| Host hardware and monitors | [Optional host configuration](hosts/README.md), [hardware diagnostics](docs/hardware-diagnostics.md) |
+| Host hardware and monitors | [Optional host configuration](hosts/README.md), [hardware diagnostics](docs/hardware-diagnostics.md), [hardware provisioning](docs/hardware-provisioning.md) |
 | Dual boot and USB preparation | [Ventoy](docs/ventoy.md), [dual boot constraints](docs/workstation-reference.md#host-constraints-and-dual-boot) |
 | Science and engineering | [Science tools](docs/scientific-software.md), [build records](builds/README.md), [Conda](conda/README.md) |
 | Astronomy | [Celestia, Gaia Sky and OpenSpace](docs/astronomy-simulators.md) |
