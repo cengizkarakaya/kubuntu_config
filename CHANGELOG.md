@@ -31,6 +31,9 @@ Changes to repository configuration and tooling are recorded here. This is not a
 
 ### CI and security
 
+- Bound Bandit CI installation to ten minutes and its job to fifteen minutes;
+  configure APT acquisition timeouts, bounded retries, lock wait and strict
+  metadata refresh failure without weakening the security scan.
 - Require full commit SHA pinning for GitHub Actions and retain
   read-only default workflow token permissions.
 - Enable secret scanning, push protection, Dependabot vulnerability
