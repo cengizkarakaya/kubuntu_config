@@ -128,6 +128,11 @@ if has kreadconfig6; then
     [[ "$val" != true ]] && ok kde 'Kröhnkite disabled' || fail kde 'Kröhnkite is enabled; native KWin expected'
     desktopfile="$HOME/.config/kglobalshortcutsrc"
     if [[ -f "$desktopfile" ]]; then ok shortcut 'KDE shortcut config present' && warn shortcut 'Actual shortcut activation requires relogin/manual GUI check'; else fail shortcut 'KDE shortcut config absent'; fi
+    if bash "$ROOT/plasma/shortcuts.sh" --check-calculator >/dev/null; then
+      ok shortcut 'Qalculate! Flatpak Calculator mapping stored'
+    else
+      warn shortcut 'Review Qalculate! Calculator key in KDE; see plasma/shortcuts.md'
+    fi
   fi
 fi
 if ((SKIP_PLASMA==0)); then

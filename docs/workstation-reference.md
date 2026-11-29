@@ -137,6 +137,11 @@ autoremove as part of this migration. Keep the APT-managed Qalculate!
 library and data dependencies; do not pin an ABI-specific library name
 in the portable manifest. Neither bootstrap nor sysup removes the old GUI.
 
+Check the physical Calculator key after migration. The full bootstrap requests
+its Flatpak mapping; for an existing workstation use the targeted procedure in
+[Qalculate! Calculator key](../plasma/shortcuts.md#qalculate-calculator-key).
+Do not restore a native launcher with an obsolete Exec command over the Flatpak.
+
 ```bash
 qalc '2+2'
 dpkg-query -W qalc cantor-backend-qalculate

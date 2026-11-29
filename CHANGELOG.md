@@ -11,6 +11,9 @@ Changes to repository configuration and tooling are recorded here. This is not a
 - Preserve the native CLI and Cantor backend in the APT manifest; require
   manual review before removing an existing APT GUI. Add channel-policy
   and stale-Flatpak audit regression tests.
+- Request the Calculator hardware shortcut for the user Flatpak desktop ID;
+  preserve custom assignments and stale local launchers for manual review,
+  verify the stored mapping and document physical key testing after restore.
 
 ### Privacy migration follow-up
 

@@ -1,12 +1,76 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 command -v kwriteconfig6 >/dev/null || { echo '[FAIL] kwriteconfig6 missing' >&2; exit 1; }
-src="$HOME/.config/kglobalshortcutsrc"
-if [[ -f "$src" ]]; then
-  backup_dir="$HOME/.local/state/kubuntu-config/backups"
-  mkdir -p "$backup_dir"
-  cp -p -- "$src" "$backup_dir/kglobalshortcutsrc-$(date +%Y%m%d-%H%M%S)-$$"
-fi
+# Reuse the exported Flatpak desktop ID, not the removed native executable.
+calculator_id='io.github.Qalculate.qalculate-qt'
+calculator_desktop="$calculator_id.desktop"
+calculator_config="${XDG_CONFIG_HOME:-$HOME/.config}/kglobalshortcutsrc"
+calculator_data="${XDG_DATA_HOME:-$HOME/.local/share}"
+
+calculator_shortcut() {
+  local mode="$1" current='' first='' override
+  if ! command -v flatpak >/dev/null || ! flatpak info --user "$calculator_id" >/dev/null 2>&1 ||
+    [[ ! -r "$calculator_data/flatpak/exports/share/applications/$calculator_desktop" ]]; then
+    echo '[WARN] Qalculate! user Flatpak desktop entry unavailable; calculator key unchanged.'
+    return 1
+  fi
+  override="$calculator_data/applications/$calculator_desktop"
+  if [[ -e "$override" || -L "$override" ]]; then
+    if ! grep -Eq '^Exec=(/usr/bin/)?flatpak run .*io[.]github[.]Qalculate[.]qalculate-qt([[:space:]]|$)' "$override"; then
+      echo '[WARN] Qalculate! local launcher may shadow Flatpak; review it in KDE before binding Calculator.'
+      return 1
+    fi
+  fi
+  if ! command -v kreadconfig6 >/dev/null; then
+    echo '[WARN] kreadconfig6 missing; calculator key unchanged.'
+    return 1
+  fi
+  if ! current="$(kreadconfig6 --file kglobalshortcutsrc --group services --group "$calculator_desktop" --key _launch)"; then
+    echo '[WARN] Cannot read Qalculate! shortcut; calculator key unchanged.'
+    return 1
+  fi
+  first="${current%%,*}"
+  # Never steal Calculator from a different action or erase other Qalculate! keys.
+  if [[ -f "$calculator_config" ]] && awk -v target="[services][$calculator_desktop]" '
+    /^\[/ { group=$0; next }
+    group != target && /^[^#;][^=]*=/ {
+      value=$0; sub(/^[^=]*=/, "", value); sub(/,.*/, "", value)
+      gsub(/\\t/, "\t", value)
+      n=split(value, keys, "\t")
+      for (i=1; i<=n; i++) if (keys[i]=="Calculator") found=1
+    }
+    END { exit !found }
+  ' "$calculator_config"; then
+    echo '[WARN] Calculator is assigned to another action; resolve the conflict in KDE System Settings.'
+    return 1
+  fi
+  if [[ "$first" == Calculator ]]; then
+    echo '[OK] Qalculate! Flatpak Calculator mapping already stored; test the physical key.'
+    return 0
+  fi
+  if [[ "$mode" == check || ( -n "$first" && "$first" != none ) ]]; then
+    echo '[WARN] Calculator mapping not stored or a custom Qalculate! binding exists; review KDE Shortcuts.'
+    return 1
+  fi
+  kwriteconfig6 --file kglobalshortcutsrc --group services --group "$calculator_desktop" --key _launch 'Calculator,none,Qalculate!' || return 1
+  echo '[OK] Qalculate! Flatpak Calculator mapping stored; sign out/in and test the physical key.'
+}
+
+backup_shortcuts() {
+  local src="${XDG_CONFIG_HOME:-$HOME/.config}/kglobalshortcutsrc" backup_dir
+  if [[ -f "$src" ]]; then
+    backup_dir="${XDG_STATE_HOME:-$HOME/.local/state}/kubuntu-config/backups"
+    mkdir -p "$backup_dir"
+    cp -p -- "$src" "$backup_dir/kglobalshortcutsrc-$(date +%Y%m%d-%H%M%S)-$"
+  fi
+}
+case "${1:-}" in
+  --check-calculator) calculator_shortcut check; exit ;;
+  --calculator-only) backup_shortcuts; calculator_shortcut apply; exit ;;
+  '') ;;
+  *) echo 'Usage: bash plasma/shortcuts.sh [--calculator-only|--check-calculator]' >&2; exit 2 ;;
+esac
+backup_shortcuts
 setkey() {
   kwriteconfig6 --file kglobalshortcutsrc --group kwin --key "$1" "$2"
 }
@@ -53,6 +117,9 @@ appkey kubuntu-alacritty.desktop 'Meta+Return' 'Kubuntu Alacritty'
 appkey brave-browser.desktop 'Meta+B' 'Brave Browser'
 appkey org.kde.dolphin.desktop 'Meta+E' 'Dolphin'
 appkey kubuntu-power.desktop 'Meta+M' 'Kubuntu Power Menu'
+if ! calculator_shortcut apply; then
+  echo '[WARN] Bind Calculator to Qalculate! Flatpak manually after login if needed.'
+fi
 echo '[OK] Shortcut files written; log out/in and verify live registrations in KDE System Settings > Keyboard > Shortcuts.'
 echo '[INFO] Native KWin only: inspect KDE shortcuts for focus and quick tiling.'
 echo '[WARN] KDE may ignore file-only app shortcuts; bind in System Settings if they are not active.'
