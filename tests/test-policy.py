@@ -43,6 +43,20 @@ class PolicyTests(unittest.TestCase):
         self.append("packages/flatpak.tsv", "net.cozic.joplin_desktop\tJoplin")
         self.assertIn("flatpak: forbidden net.cozic.joplin_desktop", CHECK.violations(self.root))
 
+    def test_qalculate_channels(self):
+        manifest = self.root / "packages/flatpak.tsv"
+        app = "io.github.Qalculate.qalculate-qt"
+        manifest.write_text("\n".join(line for line in manifest.read_text().splitlines()
+                                      if line.split("\t", 1)[0] != app))
+        self.assertIn(f"flatpak: missing required {app}", CHECK.violations(self.root))
+        self.append("packages/apt.txt", "qalculate-qt")
+        self.assertIn("apt: forbidden qalculate-qt", CHECK.violations(self.root))
+        apt = self.root / "packages/apt.txt"
+        apt.write_text("\n".join(line for line in apt.read_text().splitlines()
+                                 if line.strip() not in {"qalc", "cantor-backend-qalculate"}))
+        for pkg in ("qalc", "cantor-backend-qalculate"):
+            self.assertIn(f"apt: missing required {pkg}", CHECK.violations(self.root))
+
     def test_optional_tools_not_bootstrap(self):
         self.append("bootstrap.sh", "bash scripts/backup-personal.sh")
         self.assertIn("bootstrap: forbidden backup-personal.sh", CHECK.violations(self.root))

@@ -50,6 +50,11 @@ No automatic removal of the old APT copy.
 User-scope Flathub; see [installation and verification](docs/workstation-reference.md#anki-spaced-repetition-learning).
 Personal flashcards and media are separate from the package manifest.
 
+### Qalculate! Qt
+
+User-scope Flathub GUI; native `qalc` and Cantor backend remain APT-managed.
+See the [migration and verification](docs/workstation-reference.md#qalculate-qt).
+
 ## Maintenance
 
 ```bash

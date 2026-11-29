@@ -1,15 +1,15 @@
 # Explicit package policy; independent regression tests preserve critical invariants.
 [apt]
-required = ["yazi", "kde-spectacle"]
+required = ["yazi", "kde-spectacle", "qalc", "cantor-backend-qalculate"]
 forbidden = [
   "dolphin-plugins", "gimp-gmic", "kicad-packages3d", "frei0r-plugins",
   "swh-plugins", "gstreamer1.0-plugins-base", "gstreamer1.0-plugins-good",
   "gstreamer1.0-plugins-bad", "gstreamer1.0-plugins-ugly",
-  "gstreamer1.0-libav", "zathura-pdf-poppler", "zellij", "spectacle", "helix", "bottom",
+  "gstreamer1.0-libav", "zathura-pdf-poppler", "zellij", "spectacle", "helix", "bottom", "qalculate-qt",
 ]
 
 [flatpak]
-required = ["md.obsidian.Obsidian", "org.localsend.localsend_app", "org.freecad.FreeCAD", "net.ankiweb.Anki"]
+required = ["md.obsidian.Obsidian", "org.localsend.localsend_app", "org.freecad.FreeCAD", "net.ankiweb.Anki", "io.github.Qalculate.qalculate-qt"]
 forbidden = ["org.localsend.localsend", "net.cozic.joplin_desktop"]
 
 [bootstrap]

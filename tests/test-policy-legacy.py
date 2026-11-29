@@ -41,6 +41,9 @@ assert 'md.obsidian.Obsidian\tObsidian' in flatpaks
 assert 'org.localsend.localsend_app\tLocalSend' in flatpaks
 assert 'org.localsend.localsend\tLocalSend' not in flatpaks
 assert 'net.cozic.joplin_desktop' not in flatpaks
+assert 'io.github.Qalculate.qalculate-qt\tQalculate! Qt' in flatpaks.splitlines()
+assert {'qalc', 'cantor-backend-qalculate'} <= pkg
+assert 'qalculate-qt' not in pkg
 removed = [
     "plasma/install-krohnkite.sh", "applications/addons.tsv",
     "applications/vscode-extensions.txt", "scripts/install-vscode-extensions.sh",
