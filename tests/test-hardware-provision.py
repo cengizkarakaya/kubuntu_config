@@ -98,9 +98,9 @@ driver : xserver-xorg-video-nouveau - distro free builtin
         self.assertTrue(reviews)
         candidate.assert_called_once_with(cache, current, "fixture", None)
         with patch.object(HW, "get_candidate"), \
-                patch.object(HW, "verify_graphics", return_value=["bad runtime"]):
-            with self.assertRaisesRegex(RuntimeError, "runtime not verified"):
-                HW.select_nvidia(cache, graphics, {old}, "fixture", None)
+                patch.object(HW, "verify_graphics", return_value=["bad runtime"]), \
+                self.assertRaisesRegex(RuntimeError, "runtime not verified"):
+            HW.select_nvidia(cache, graphics, {old}, "fixture", None)
         with self.assertRaisesRegex(RuntimeError, "does not bind"):
             HW.select_nvidia(cache, [("0x10de", "0x1234", "nouveau")],
                              {old}, "fixture", None)
