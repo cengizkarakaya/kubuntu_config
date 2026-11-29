@@ -31,6 +31,11 @@ Do not run concurrent APT, sysup or bootstrap operations.
 - Ubuntu's ubuntu-drivers device recommendations select additional drivers,
   including NVIDIA, rather than guessing the highest driver branch. The
   recommended packages are not hardcoded to the reference workstation.
+  On an existing system, a different installed NVIDIA package family with a
+  verified active runtime and a trusted Ubuntu candidate is retained rather
+  than silently migrating or downgrading branches. Differences require local
+  vendor support/security review; runtime success does not prove optimality.
+  Broken or ambiguous installed families block automatic migration.
 - Maintain the installed kernel metapackage flavor, CPU microcode, Linux firmware
   packages and Mesa for Intel/AMD GPUs; preserve i386 graphics support when
   that architecture is already enabled. Do not enable new architectures.

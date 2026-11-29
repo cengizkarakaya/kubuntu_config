@@ -174,6 +174,34 @@ def simulate(targets, cache, codename, compare, secure_boot="unknown"):
     return changes
 
 
+def select_nvidia(cache, graphics, recommended, codename, compare):
+    """Keep an already active, verified Ubuntu package family; never migrate implicitly."""
+    nvidia_devices = [driver for vendor, _, driver in graphics if vendor == "0x10de"]
+    if not nvidia_devices:
+        return recommended, []
+    requested = {name for name in recommended if NVIDIA.fullmatch(name)}
+    installed = {pkg.name for pkg in cache if pkg.installed and NVIDIA.fullmatch(pkg.name)}
+    if not installed:
+        if "nvidia" in nvidia_devices:
+            raise RuntimeError("Active NVIDIA module without packaged driver metapackage; manual provenance review required")
+        return recommended, []
+    if len(installed) != 1:
+        raise RuntimeError("Multiple installed NVIDIA driver families; manual review required")
+    active = next(iter(installed))
+    if requested == installed:
+        return recommended, []
+    if any(driver != "nvidia" for driver in nvidia_devices):
+        raise RuntimeError("Existing NVIDIA package does not bind every NVIDIA GPU; manual migration required")
+    get_candidate(cache, active, codename, compare)
+    failures = verify_graphics(graphics, installed, cache)
+    if failures:
+        raise RuntimeError("Existing NVIDIA runtime not verified; manual review required")
+    print(f"Existing NVIDIA driver family: {active}; retained instead of changing driver family")
+    return (recommended - requested) | installed, [
+        "Existing NVIDIA driver family differs from Ubuntu recommendation; verify vendor support and security locally before any branch migration"
+    ]
+
+
 def choose_packages(cache, graphics, recommended, foreign_arches):
     names = {"linux-firmware"} | recommended
     cpu = read(Path("/proc/cpuinfo"))
@@ -298,6 +326,8 @@ def main():
     cache = apt.Cache()
     if cache.broken_count:
         raise RuntimeError("APT reports broken dependencies")
+    recommended, driver_reviews = select_nvidia(cache, graphics, recommended, codename, apt_pkg.version_compare)
+    reviews.extend(driver_reviews)
     foreign = checked(["/usr/bin/dpkg", "--print-foreign-architectures"]).split()
     names, nvidia = choose_packages(cache, graphics, recommended, foreign)
     changing = {n for n in nvidia if n not in cache or not cache[n].installed
@@ -367,6 +397,8 @@ def main():
         raise RuntimeError("GPU runtime verification failed; fix before software provisioning")
     if args.apply and reviews:
         confirm("Review unresolved hardware items locally before continuing.")
+    elif reviews:
+        print("PLAN ONLY: manual review remains; no packages changed.")
     print("No selected package changes required. Graphics binding checks complete; physical device, Vulkan/OpenGL, Wi-Fi, audio and peripheral tests remain required.")
     return 1 if failures else 0
 

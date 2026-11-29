@@ -82,6 +82,39 @@ driver : xserver-xorg-video-nouveau - distro free builtin
         with self.assertRaises(RuntimeError):
             HW.signed_module_targets({}, driver, "unknown", "fixture")
 
+    def test_keep_verified_existing_nvidia_family(self):
+        old = "nvidia-driver-555-open"
+        current = "nvidia-driver-777-open"
+        class Cache(dict):
+            def __iter__(self):
+                return iter(self.values())
+
+        cache = Cache({current: SimpleNamespace(name=current, installed=object())})
+        graphics = [("0x10de", "0x1234", "nvidia")]
+        with patch.object(HW, "get_candidate") as candidate, \
+                patch.object(HW, "verify_graphics", return_value=[]):
+            selected, reviews = HW.select_nvidia(cache, graphics, {old}, "fixture", None)
+        self.assertEqual(selected, {current})
+        self.assertTrue(reviews)
+        candidate.assert_called_once_with(cache, current, "fixture", None)
+        with patch.object(HW, "get_candidate"), \
+                patch.object(HW, "verify_graphics", return_value=["bad runtime"]):
+            with self.assertRaisesRegex(RuntimeError, "runtime not verified"):
+                HW.select_nvidia(cache, graphics, {old}, "fixture", None)
+        with self.assertRaisesRegex(RuntimeError, "does not bind"):
+            HW.select_nvidia(cache, [("0x10de", "0x1234", "nouveau")],
+                             {old}, "fixture", None)
+
+    def test_fresh_nvidia_recommendation(self):
+        requested = {"nvidia-driver-555-open"}
+        selected, reviews = HW.select_nvidia([], [("0x10de", "0x1234", "nouveau")],
+                                             requested, "fixture", None)
+        self.assertEqual(selected, requested)
+        self.assertEqual(reviews, [])
+        with self.assertRaisesRegex(RuntimeError, "without packaged driver"):
+            HW.select_nvidia([], [("0x10de", "0x1234", "nvidia")],
+                             requested, "fixture", None)
+
     def test_multi_gpu_inventory(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
