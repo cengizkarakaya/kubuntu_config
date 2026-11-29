@@ -1,8 +1,10 @@
 import importlib.util
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location("hardware", ROOT / "scripts/hardware-provision.py")
@@ -11,6 +13,29 @@ SPEC.loader.exec_module(HW)
 
 
 class HardwareTests(unittest.TestCase):
+    def test_plan_entrypoint_reaches_dpkg_preflight(self):
+        # Exercise main, not just isolated parsers. Mock OS data rather than
+        # inspecting the CI runner or touching its APT database.
+        with patch.object(sys, "argv", ["hardware-provision.py", "--plan"]), \
+                patch.object(HW.os, "geteuid", return_value=1000), \
+                patch.object(HW.platform, "freedesktop_os_release",
+                             return_value={"ID": "ubuntu", "VERSION_CODENAME": "fixture"}), \
+                patch.object(HW, "read", return_value="synthetic-boot"), \
+                patch.object(HW, "checked", return_value="incomplete package") as checked:
+            with self.assertRaisesRegex(RuntimeError, "Incomplete dpkg transaction"):
+                HW.main()
+            checked.assert_called_once_with(["/usr/bin/dpkg", "--audit"])
+
+    def test_plan_rejects_unsupported_os(self):
+        with patch.object(sys, "argv", ["hardware-provision.py", "--plan"]), \
+                patch.object(HW.os, "geteuid", return_value=1000), \
+                patch.object(HW.platform, "freedesktop_os_release",
+                             return_value={"ID": "fixture"}), \
+                patch.object(HW, "checked") as checked:
+            with self.assertRaisesRegex(RuntimeError, "Ubuntu-based Kubuntu required"):
+                HW.main()
+            checked.assert_not_called()
+
     def test_recommendation_not_highest(self):
         data = """== /sys/devices/example ==
 driver : nvidia-driver-999 - distro non-free

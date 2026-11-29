@@ -2,6 +2,7 @@
 """Early, interactive Ubuntu hardware provisioning; never flash device firmware."""
 import argparse
 import os
+import platform
 import re
 import subprocess
 import sys
@@ -264,7 +265,7 @@ def main():
     args = parser.parse_args()
     if os.geteuid() == 0:
         raise RuntimeError("Run as the desktop user, never root")
-    info = os.freedesktop_os_release()
+    info = platform.freedesktop_os_release()
     codename = info.get("VERSION_CODENAME", "")
     if info.get("ID") != "ubuntu" or not codename:
         raise RuntimeError("Ubuntu-based Kubuntu required")
