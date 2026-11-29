@@ -89,6 +89,10 @@ export MOCK_CALC_CURRENT='Calculator,none,Qalculate!'
 bash "$ROOT/plasma/shortcuts.sh" --check-calculator
 bash "$ROOT/plasma/shortcuts.sh" --calculator-only
 [[ ! -s "$CALC_WRITES" ]]
+# Separate invocations must retain distinct backups, even within one second.
+[[ "$(find "$XDG_STATE_HOME/kubuntu-config/backups" -type f | wc -l)" -ge 2 ]]
+export MOCK_CALC_CURRENT=$'Meta+C\tCalculator,none,Qalculate!'
+bash "$ROOT/plasma/shortcuts.sh" --check-calculator
 unset MOCK_CALC_CURRENT
 printf '[services][org.kde.kcalc.desktop]\n_launch=Calculator,none,KCalc\n' >> "$XDG_CONFIG_HOME/kglobalshortcutsrc"
 if bash "$ROOT/plasma/shortcuts.sh" --calculator-only; then exit 1; fi

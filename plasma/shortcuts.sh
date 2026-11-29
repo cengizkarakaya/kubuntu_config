@@ -8,7 +8,7 @@ calculator_config="${XDG_CONFIG_HOME:-$HOME/.config}/kglobalshortcutsrc"
 calculator_data="${XDG_DATA_HOME:-$HOME/.local/share}"
 
 calculator_shortcut() {
-  local mode="$1" current='' first='' override
+  local mode="$1" current='' first='' override conflict=0
   if ! command -v flatpak >/dev/null || ! flatpak info --user "$calculator_id" >/dev/null 2>&1 ||
     [[ ! -r "$calculator_data/flatpak/exports/share/applications/$calculator_desktop" ]]; then
     echo '[WARN] Qalculate! user Flatpak desktop entry unavailable; calculator key unchanged.'
@@ -31,20 +31,27 @@ calculator_shortcut() {
   fi
   first="${current%%,*}"
   # Never steal Calculator from a different action or erase other Qalculate! keys.
-  if [[ -f "$calculator_config" ]] && awk -v target="[services][$calculator_desktop]" '
-    /^\[/ { group=$0; next }
-    group != target && /^[^#;][^=]*=/ {
-      value=$0; sub(/^[^=]*=/, "", value); sub(/,.*/, "", value)
-      gsub(/\\t/, "\t", value)
-      n=split(value, keys, "\t")
-      for (i=1; i<=n; i++) if (keys[i]=="Calculator") found=1
+  if [[ -f "$calculator_config" ]]; then
+    conflict="$(awk -v target="[services][$calculator_desktop]" '
+      /^\[/ { group=$0; next }
+      /^[^#;][^=]*=/ && !(group==target && /^_launch=/) {
+        value=$0; sub(/^[^=]*=/, "", value); sub(/,.*/, "", value)
+        gsub(/\\t/, "\t", value)
+        n=split(value, keys, "\t")
+        for (i=1; i<=n; i++) if (keys[i]=="Calculator") found=1
+      }
+      END { print found ? 1 : 0 }
+    ' "$calculator_config")" || {
+      echo '[WARN] Cannot inspect existing shortcuts; calculator key unchanged.'
+      return 1
     }
-    END { exit !found }
-  ' "$calculator_config"; then
+  fi
+  if [[ "$conflict" != 0 ]]; then
     echo '[WARN] Calculator is assigned to another action; resolve the conflict in KDE System Settings.'
     return 1
   fi
-  if [[ "$first" == Calculator ]]; then
+  first="${first//\\t/$'\t'}"
+  if [[ $'\t'"$first"$'\t' == *$'\tCalculator\t'* ]]; then
     echo '[OK] Qalculate! Flatpak Calculator mapping already stored; test the physical key.'
     return 0
   fi
@@ -61,7 +68,7 @@ backup_shortcuts() {
   if [[ -f "$src" ]]; then
     backup_dir="${XDG_STATE_HOME:-$HOME/.local/state}/kubuntu-config/backups"
     mkdir -p "$backup_dir"
-    cp -p -- "$src" "$backup_dir/kglobalshortcutsrc-$(date +%Y%m%d-%H%M%S)-$"
+    cp -p -- "$src" "$backup_dir/kglobalshortcutsrc-$(date +%Y%m%d-%H%M%S)-$$"
   fi
 }
 case "${1:-}" in
