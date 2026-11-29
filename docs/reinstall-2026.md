@@ -43,7 +43,9 @@ native `qalc` CLI and `cantor-backend-qalculate` remain in the APT manifest.
 Restore calculation history and settings from private backups only after
 checking the new GUI. For an existing installation, follow the
 [Qalculate! migration](workstation-reference.md#qalculate-qt); do not
-automatically remove native packages.
+automatically remove native packages. After restoring the private KDE menu,
+check the physical Calculator key using the
+[Qalculate! Calculator key procedure](../plasma/shortcuts.md#qalculate-calculator-key).
 
 ## Reproducible signed APT science profile (opt-in)
 

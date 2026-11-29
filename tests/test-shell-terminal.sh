@@ -55,3 +55,58 @@ assert c["colors"]["primary"]["background"] == "#20242C"
 assert c["cursor"]["style"]["shape"] == "Beam"
 PY
 echo '[PASS] Bash entry idempotent, eza aliases, zoxide hook survives Starship init, Nord fzf and Alacritty TOML'
+
+
+# Test Calculator-only mode without KDE, Flatpak or host changes.
+export XDG_CONFIG_HOME="$HOME/.config"
+export XDG_DATA_HOME="$HOME/.local/share"
+export XDG_STATE_HOME="$HOME/.local/state"
+desktop_id=io.github.Qalculate.qalculate-qt.desktop
+export CALC_WRITES="$temp/calculator-writes"
+mkdir -p "$XDG_CONFIG_HOME" "$XDG_DATA_HOME/flatpak/exports/share/applications" "$XDG_DATA_HOME/applications"
+printf '[Desktop Entry]\nExec=/usr/bin/flatpak run io.github.Qalculate.qalculate-qt\n' > "$XDG_DATA_HOME/flatpak/exports/share/applications/$desktop_id"
+cat > "$temp/mock-bin/flatpak" <<'EOF'
+#!/usr/bin/env bash
+[[ "$*" == 'info --user io.github.Qalculate.qalculate-qt' ]]
+EOF
+cat > "$temp/mock-bin/kreadconfig6" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "${MOCK_CALC_CURRENT:-}"
+EOF
+cat > "$temp/mock-bin/kwriteconfig6" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$CALC_WRITES"
+EOF
+chmod +x "$temp/mock-bin/"{flatpak,kreadconfig6,kwriteconfig6}
+printf '[kwin]\nWindow Close=Meta+Q,Alt+F4,Close Window\n' > "$XDG_CONFIG_HOME/kglobalshortcutsrc"
+cp "$XDG_CONFIG_HOME/kglobalshortcutsrc" "$temp/shortcut-original"
+bash "$ROOT/plasma/shortcuts.sh" --calculator-only
+grep -Fxq -- '--file kglobalshortcutsrc --group services --group io.github.Qalculate.qalculate-qt.desktop --key _launch Calculator,none,Qalculate!' "$CALC_WRITES"
+cmp -s "$XDG_CONFIG_HOME/kglobalshortcutsrc" "$temp/shortcut-original"
+find "$XDG_STATE_HOME/kubuntu-config/backups" -type f | grep -F 'kglobalshortcutsrc-' >/dev/null
+: > "$CALC_WRITES"
+export MOCK_CALC_CURRENT='Calculator,none,Qalculate!'
+bash "$ROOT/plasma/shortcuts.sh" --check-calculator
+bash "$ROOT/plasma/shortcuts.sh" --calculator-only
+[[ ! -s "$CALC_WRITES" ]]
+# Separate invocations must retain distinct backups, even within one second.
+[[ "$(find "$XDG_STATE_HOME/kubuntu-config/backups" -type f | wc -l)" -ge 2 ]]
+export MOCK_CALC_CURRENT=$'Meta+C\tCalculator,none,Qalculate!'
+bash "$ROOT/plasma/shortcuts.sh" --check-calculator
+unset MOCK_CALC_CURRENT
+printf '[services][org.kde.kcalc.desktop]\n_launch=Calculator,none,KCalc\n' >> "$XDG_CONFIG_HOME/kglobalshortcutsrc"
+if bash "$ROOT/plasma/shortcuts.sh" --calculator-only; then exit 1; fi
+[[ ! -s "$CALC_WRITES" ]]
+cp "$temp/shortcut-original" "$XDG_CONFIG_HOME/kglobalshortcutsrc"
+export MOCK_CALC_CURRENT='Meta+C,none,Qalculate!'
+if bash "$ROOT/plasma/shortcuts.sh" --calculator-only; then exit 1; fi
+[[ ! -s "$CALC_WRITES" ]]
+unset MOCK_CALC_CURRENT
+printf '[Desktop Entry]\nExec=qalculate-qt\n' > "$XDG_DATA_HOME/applications/$desktop_id"
+if bash "$ROOT/plasma/shortcuts.sh" --calculator-only; then exit 1; fi
+grep -Fxq 'Exec=qalculate-qt' "$XDG_DATA_HOME/applications/$desktop_id"
+[[ ! -s "$CALC_WRITES" ]]
+rm "$XDG_DATA_HOME/applications/$desktop_id" "$XDG_DATA_HOME/flatpak/exports/share/applications/$desktop_id"
+if bash "$ROOT/plasma/shortcuts.sh" --calculator-only; then exit 1; fi
+[[ ! -s "$CALC_WRITES" ]]
+echo '[PASS] Qalculate! Calculator mapping, idempotency, conflict and stale-launcher guards (mocked)'
