@@ -38,6 +38,13 @@ If the reviewed private portable menu snapshot has already been recovered, `bash
 
 `bootstrap.sh` **still installs Brave** as part of its historical prerequisites, but `scripts/setup-defaults.sh` now prefers Firefox when its .desktop entry exists. Firefox itself may be provided by Kubuntu as a Snap, so verify the actual `firefox` installation and default browser after installation. KStars is now in the Flatpak manifest (`org.kde.kstars`).
 
+Qalculate! Qt is installed from user-scope Flathub by full bootstrap; the
+native `qalc` CLI and `cantor-backend-qalculate` remain in the APT manifest.
+Restore calculation history and settings from private backups only after
+checking the new GUI. For an existing installation, follow the
+[Qalculate! migration](workstation-reference.md#qalculate-qt); do not
+automatically remove native packages.
+
 ## Reproducible signed APT science profile (opt-in)
 
 `packages/science-apt.txt` covers the newly added QGIS, SimulIDE, Wireshark, Octave (+ control/signal), Stellarium, LAMMPS (+ examples), Quantum ESPRESSO (+ SSSP), QElectroTech (+ examples/data), PulseView, sigrok-cli, ngspice and KiCad basic libraries. The separate installer simulates the **whole transaction before installing** and refuses removals:
@@ -82,6 +89,9 @@ bash scripts/version-audit.sh
 bash scripts/install-science.sh --plan
 command -v qgis octave stellarium lmp pw.x qelectrotech pulseview sigrok-cli ngspice
 flatpak info --user org.kde.kstars
+flatpak info --user io.github.Qalculate.qalculate-qt
+qalc '2+2'
+dpkg-query -W qalc cantor-backend-qalculate
 kbuildsycoca6 --noincremental
 ```
 

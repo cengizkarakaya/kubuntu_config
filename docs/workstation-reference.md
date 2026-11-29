@@ -37,7 +37,7 @@ The default installation uses native KWin without an automatic tiler.
 - `packages/apt.txt`: CLI and terminal emulators (Alacritty plus optional-use Cool Retro Term), KDE (including `kde-spectacle`), graphic/engineering (including LabPlot and Cantor), desktop and virtualization applications
 - `scripts/install-helix.sh`: newest verified official stable Helix release with runtime assets (not available as Kubuntu 26.10 APT package)
 - `scripts/install-bottom.sh`: newest verified official stable Bottom (btm) release (not available as Kubuntu 26.10 APT package)
-- `packages/flatpak.tsv`: Obsidian, Zotero, OrcaSlicer, LocalSend, KStars, Anki and FreeCAD
+- `packages/flatpak.tsv`: Obsidian, Zotero, OrcaSlicer, LocalSend, KStars, Anki, FreeCAD and Qalculate! Qt
 - `scripts/install-rust.sh`: stable Rust via existing or APT-provided rustup; missing rustup is a hard error with manual recovery guidance
 - `scripts/setup-yazi-apt.sh`: official signed stable Yazi APT source (Yazi is not in the default Kubuntu archive)
 - `scripts/install-herdr.sh`: newest official STABLE Herdr Linux release, verified against GitHub-published SHA-256
@@ -105,6 +105,50 @@ KDE Application Launcher category: **Education** (adjust in KMenuEdit if
 necessary). This manifest tracks the application, **not** private flashcards,
 profiles or media; back up user data separately. A GitHub manifest change
 alone does not install software on the workstation.
+
+### Qalculate! Qt
+
+Qalculate! Qt uses the stable Flathub app `io.github.Qalculate.qalculate-qt` in
+**user** scope. The shared manifest drives installation, `verify.sh`,
+`scripts/version-audit.sh` (installed versus remote commit), and normal
+`sysup apply` updates. The Flathub release may lag the upstream release.
+
+On an existing workstation, without rerunning full bootstrap:
+
+```bash
+flatpak install --user flathub io.github.Qalculate.qalculate-qt
+flatpak info --user io.github.Qalculate.qalculate-qt
+flatpak run --user io.github.Qalculate.qalculate-qt
+```
+
+Check saved calculations, settings and numerical results before removing
+the old native GUI. Back up application data privately; Flatpak and native
+configuration paths can differ. Preserve the native CLI and Cantor backend:
+
+```bash
+apt-get -s --no-remove install qalc cantor-backend-qalculate
+sudo apt-get --no-remove install qalc cantor-backend-qalculate
+apt-get -s remove qalculate-qt
+```
+
+Only if the removal simulation lists **only** `qalculate-qt`, and the new
+GUI works, explicitly run `sudo apt remove qalculate-qt`. Do not run
+autoremove as part of this migration. Keep the APT-managed Qalculate!
+library and data dependencies; do not pin an ABI-specific library name
+in the portable manifest. Neither bootstrap nor sysup removes the old GUI.
+
+```bash
+qalc '2+2'
+dpkg-query -W qalc cantor-backend-qalculate
+flatpak info --user io.github.Qalculate.qalculate-qt
+bash verify.sh
+bash scripts/version-audit.sh
+sysup check
+```
+
+Open Cantor's Qalculate! backend and evaluate `2+2` on the target host.
+The APT CLI/backend and Flatpak GUI are separate channels and may report
+different versions. A Git change or static CI does not prove host migration.
 
 ## ROS 2 Lyrical Docker development (opt-in)
 

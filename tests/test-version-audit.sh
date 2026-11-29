@@ -7,7 +7,7 @@ mkdir -p "$work/bin" "$work/root/scripts" "$work/root/packages" \
   "$work/home/.local/bin" "$work/home/.local/share/fonts/FiraCodeNerd"
 cp "$REPO/scripts/version-audit.sh" "$REPO/scripts/ble-provider.sh" "$work/root/scripts/"
 printf 'goodpkg\n' > "$work/root/packages/apt.txt"
-printf 'org.example.App\tExample\n' > "$work/root/packages/flatpak.tsv"
+printf 'org.example.App\tExample\nio.github.Qalculate.qalculate-qt\tQalculate! Qt\n' > "$work/root/packages/flatpak.tsv"
 printf 'v3.5.1\n' > "$work/home/.local/share/fonts/FiraCodeNerd/.kubuntu-config-version"
 export HOME="$work/home"
 export MOCK_CANDIDATE=2.0
@@ -36,7 +36,11 @@ printf 'Package:\n  Installed: 2.0\n  Candidate: %s\n' "${MOCK_CANDIDATE:-2.0}"
 EOF
 cat > "$work/bin/flatpak" <<'EOF'
 #!/usr/bin/env bash
-printf 'abc123\n'
+if [[ "$1" == remote-info && "${*: -1}" == "io.github.Qalculate.qalculate-qt" ]]; then
+  printf '%s\n' "${MOCK_QALCULATE_REMOTE:-abc123}"
+else
+  printf 'abc123\n'
+fi
 EOF
 cat > "$work/root/scripts/latest-release.sh" <<'EOF'
 #!/usr/bin/env bash
@@ -61,6 +65,13 @@ printf 'BLE_VERSION=(\n' > "$HOME/.local/share/blesh/ble.sh"
 if bash "$work/root/scripts/version-audit.sh"; then exit 1; fi
 rm "$HOME/.local/share/blesh/ble.sh"
 printf 'goodpkg\n' > "$work/root/packages/apt.txt"
+export MOCK_QALCULATE_REMOTE=def456
+if bash "$work/root/scripts/version-audit.sh" > "$work/stale-flatpak" 2>&1; then
+  echo '[FAIL] Audit incorrectly accepted an outdated Qalculate! Flatpak' >&2
+  exit 1
+fi
+grep -Fq 'Flathub io.github.Qalculate.qalculate-qt: installed commit differs' "$work/stale-flatpak"
+unset MOCK_QALCULATE_REMOTE
 export MOCK_CANDIDATE=3.0
 if bash "$work/root/scripts/version-audit.sh"; then
   echo '[FAIL] Audit incorrectly accepted an outdated APT package' >&2

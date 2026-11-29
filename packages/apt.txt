@@ -85,6 +85,9 @@ meshlab
 # Scientific data analysis: install Cantor alongside LabPlot (startup crash workaround).
 labplot
 cantor
+# Native Qalculate! CLI and Cantor backend; Qt GUI is in the user Flatpak manifest.
+qalc
+cantor-backend-qalculate
 # Virtualization
 virt-manager
 qemu-system-x86

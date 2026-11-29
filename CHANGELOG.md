@@ -4,6 +4,14 @@ Changes to repository configuration and tooling are recorded here. This is not a
 
 ## Unreleased
 
+### Qalculate! Qt
+
+- Track the user-scope stable Flathub GUI through the existing bootstrap,
+  verification, version audit and sysup workflows.
+- Preserve the native CLI and Cantor backend in the APT manifest; require
+  manual review before removing an existing APT GUI. Add channel-policy
+  and stale-Flatpak audit regression tests.
+
 ### Privacy migration follow-up
 
 - Replace the previous hosting repository with an independent
