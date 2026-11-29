@@ -21,7 +21,9 @@ Do not run concurrent APT, sysup or bootstrap operations.
 ## Selection and safety
 
 - Enumerate kernel buses and device classes, including all visible PCI GPUs.
-  The report contains generic vendor/device IDs and driver bindings, not raw
+  Resolve unbound device modaliases against the running kernel without loading
+  modules; report aggregate matching and unknown counts. The report contains
+  generic vendor/device IDs and driver bindings, not raw
   serials, MACs, UUIDs or a full journal. Unbound PCI endpoints are review items.
 - Ubuntu's ubuntu-drivers device recommendations select additional drivers,
   including NVIDIA, rather than guessing the highest driver branch. The
@@ -45,7 +47,10 @@ Do not run concurrent APT, sysup or bootstrap operations.
   complete physical MOK enrollment if prompted, then rerun the same bootstrap
   command. A private boot marker prevents same-boot continuation.
 - If the recommended GPU driver does not bind or NVIDIA userspace does not
-  report the expected branch after reboot, stop for manual diagnosis.
+  report the expected installed version after reboot, stop for manual diagnosis.
+  For the open NVIDIA module check its license; with Secure Boot enabled check
+  the module signer. Inspect available kernel journal firmware failure counts
+  without displaying raw journal data.
 
 ## Verification and limitations
 

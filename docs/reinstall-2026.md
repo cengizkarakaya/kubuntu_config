@@ -60,7 +60,7 @@ bash scripts/install-science.sh --install
 
 Very large, nonessential KiCad 3D models and demonstration/docs packages are in `packages/science-large-optional.txt` and are **not** automatically installed. OpenFOAM was explicitly deferred. ROS 2 and Gazebo were deferred.
 
-## Hardware provisioning and diagnostics
+## Hardware diagnostics
 
 The mandatory [hardware gate](hardware-provisioning.md) runs before applications,
 including core-only. Reboot and rerun after driver or kernel package changes;

@@ -56,6 +56,16 @@ driver : xserver-xorg-video-nouveau - distro free builtin
             self.assertEqual(graphics, [("0x8086", "0x1234", "i915"), ("0x10de", "0x1234", "nouveau")])
             self.assertEqual(review, [])
 
+    def test_unbound_device(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dev = root / "bus/usb/devices/fixture"
+            dev.mkdir(parents=True)
+            (dev / "modalias").write_text("usb:fixture")
+            graphics, review = HW.inventory(root, resolve=lambda alias: alias == "usb:fixture")
+            self.assertFalse(graphics)
+            self.assertTrue(any("unbound devices" in line for line in review))
+
     def test_bootstrap_priority(self):
         source = (ROOT / "bootstrap.sh").read_text()
         self.assertLess(source.index("hardware-provision.py"), source.index("install-brave.sh"))

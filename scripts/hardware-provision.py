@@ -38,21 +38,37 @@ def read(path):
         return ""
 
 
-def inventory(root=Path("/sys")):
+def available_module(alias):
+    """Resolve aliases using the running kernel without loading a module."""
+    if not re.fullmatch(r"[a-zA-Z0-9_:.*?+\-]+", alias):
+        return False
+    result = run(["/usr/sbin/modprobe", "--resolve-alias", "--", alias])
+    return result.returncode == 0 and bool(result.stdout.strip())
+
+
+def inventory(root=Path("/sys"), resolve=available_module):
     """Use kernel enumeration; never print serials, MACs, UUIDs or bus paths."""
     reviews = []
     graphics = []
+    resolved = {}
     for bus in BUSES:
         devices = root / "bus" / bus / "devices"
         if not devices.is_dir():
             continue
-        count = bound = aliases = 0
+        count = bound = aliases = unbound_match = unbound_unknown = 0
         for dev in sorted(devices.iterdir()):
             alias = read(dev / "modalias")
             driver = (dev / "driver").resolve().name if (dev / "driver").is_symlink() else ""
             count += 1
             bound += bool(driver)
             aliases += bool(alias)
+            if alias and not driver:
+                if alias not in resolved:
+                    resolved[alias] = resolve(alias)
+                if resolved[alias]:
+                    unbound_match += 1
+                else:
+                    unbound_unknown += 1
             if bus == "pci":
                 vendor = read(dev / "vendor")
                 product = read(dev / "device")
@@ -64,6 +80,10 @@ def inventory(root=Path("/sys")):
                 if alias and not driver and not cls.startswith(("0x06", "0x08")):
                     reviews.append(f"PCI {vendor}:{product} class {cls}: no bound driver")
         print(f"{bus}: {count} enumerated, {bound} driver-bound, {aliases} modaliases")
+        if unbound_match or unbound_unknown:
+            print(f"  unbound aliases: {unbound_match} with kernel match, {unbound_unknown} without")
+        if unbound_match:
+            reviews.append(f"{bus}: {unbound_match} unbound devices with matching kernel module (may be intentional)")
     for name in ("block", "net", "sound", "bluetooth", "drm", "hwmon", "video4linux",
                  "input", "power_supply", "tpm"):
         directory = root / "class" / name
@@ -172,7 +192,7 @@ def choose_packages(cache, graphics, recommended, foreign_arches):
     return sorted(names), nvidia
 
 
-def verify_graphics(graphics, nvidia):
+def verify_graphics(graphics, nvidia, cache):
     failures = []
     for vendor, product, driver in graphics:
         if vendor == "0x10de" and nvidia and driver != "nvidia":
@@ -185,10 +205,15 @@ def verify_graphics(graphics, nvidia):
             failures.append(f"GPU {vendor}:{product}: no bound driver")
     if nvidia:
         result = run(["/usr/bin/nvidia-smi", "--query-gpu=driver_version", "--format=csv,noheader"])
-        branch = NVIDIA.fullmatch(next(iter(nvidia)))[1]
+        package = next(iter(nvidia))
+        expected = cache[package].installed.version.split(":")[-1].split("-")[0]
         versions = result.stdout.splitlines()
-        if result.returncode or not versions or any(v.strip().split(".")[0] != branch for v in versions):
-            failures.append("NVIDIA userspace/kernel driver branch not verified")
+        if result.returncode or not versions or any(v.strip() != expected for v in versions):
+            failures.append("NVIDIA userspace/kernel driver version not verified")
+        if package.endswith("-open"):
+            license_info = run(["/usr/sbin/modinfo", "-F", "license", "nvidia"])
+            if license_info.returncode or "GPL" not in license_info.stdout:
+                failures.append("Recommended NVIDIA open kernel module not verified")
     return failures
 
 
@@ -289,7 +314,23 @@ def main():
         print("Hardware packages installed. Reboot, complete any MOK enrollment, then rerun bootstrap.")
         return 75
 
-    failures = verify_graphics(graphics, nvidia)
+    failures = verify_graphics(graphics, nvidia, cache)
+    journal = run(["/usr/bin/journalctl", "-k", "-b", "--no-pager", "-o", "cat"])
+    if journal.returncode or not journal.stdout.strip():
+        reviews.append("Kernel journal unavailable to desktop user; inspect privileged journal locally")
+    else:
+        firmware_errors = sum(bool(re.search(r"(?i)(?:firmware.*(?:failed to load|load.*failed)|failed to load.*firmware)", line))
+                              for line in journal.stdout.splitlines())
+        if firmware_errors:
+            reviews.append(f"{firmware_errors} possible firmware load failures in current kernel journal; inspect locally")
+    if nvidia and state == "enabled":
+        signer = run(["/usr/sbin/modinfo", "-F", "signer", "nvidia"])
+        if signer.returncode or not signer.stdout.strip():
+            failures.append("Secure Boot enabled but NVIDIA module signer not verified")
+    if reviews:
+        print("Remaining hardware review items:")
+        for item in reviews:
+            print("  " + item)
     for item in failures:
         print("UNVERIFIED: " + item)
     if args.apply and failures:

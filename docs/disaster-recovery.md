@@ -1,7 +1,8 @@
 # Disaster recovery checklist
 
 This is a procedure, not a verified bare-metal image or a guarantee of recovery.
-No disk, EFI, driver or firmware changes are automated here.
+No disk, manual EFI or device firmware flashing changes are automated here.
+Reviewed Ubuntu driver packages are handled by the [hardware gate](hardware-provisioning.md).
 
 ## Before failure / before a clean installation
 
@@ -20,7 +21,7 @@ No disk, EFI, driver or firmware changes are automated here.
 ## On the replacement system
 
 1. Confirm the intended disk and OS independently; do not erase the backup device.
-2. Install Kubuntu and configure the supported graphics driver manually.
+2. Install Kubuntu; the early bootstrap hardware gate reviews and installs supported graphics drivers. Resolve any unsupported hardware manually.
 3. Clone this repository, inspect the intended commit, read AGENTS.md and the version policy.
 4. Follow the [reinstall guide](reinstall-2026.md); install core and optional science profiles explicitly.
 5. Restore Conda environments only from reviewed exports, and install manual software using the build records.
