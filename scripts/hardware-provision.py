@@ -242,7 +242,9 @@ def verify_graphics(graphics, nvidia, cache):
 def confirm(message):
     if not sys.stdin.isatty():
         raise RuntimeError("Interactive human review required; no automatic approval")
-    if input(message + " Type YES to continue: ").strip() != "YES":
+    sys.stdout.write(message + " Type YES to continue: ")
+    sys.stdout.flush()
+    if sys.stdin.readline().strip() != "YES":
         raise RuntimeError("Hardware plan declined; bootstrap stopped")
 
 
