@@ -161,7 +161,7 @@ def render(tty, extra=None):
     ]
     return subprocess.check_output(command, env=dict(env, **(extra or {})), text=True)
 
-for counts in ((6, 0, 0), (6, 2, 1)):
+for counts in ((0, 0, 0), (6, 0, 0), (6, 2, 1)):
     changes = [
         {'kind': kind, 'name': f'fixture-{kind}-{i}', 'before': '1', 'after': '2'}
         for (kind, _, _), count in zip(rows, counts)
@@ -187,7 +187,7 @@ for counts in ((6, 0, 0), (6, 2, 1)):
         value = f'{count:>5}'
         for output in (plain, no_color, dumb):
             assert prefix + value in output, output
-        expected = prefix + f'\x1b[{tone if count else "90"}m{value}\x1b[0m'
+        expected = f'\x1b[{tone}m{prefix}{value}\x1b[0m'
         assert expected in colored, repr(colored)
 PY
 

@@ -285,7 +285,7 @@ else:
         ('removed', 'Kaldırılan', '1;31'),
     ):
         count = total[kind]
-        print(f"  {label:<15}: " + c(f'{count:>5}', tone if count else '90'))
+        print(c(f"  {label:<15}: {count:>5}", tone))
 if 'reboot_required' in summary:
     print('  Yeniden başlatma (APT işareti): ' +
           (c('GEREKLİ', '1;33') if summary['reboot_required']
