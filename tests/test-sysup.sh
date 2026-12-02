@@ -138,4 +138,57 @@ bash "$SYSUP" status > "$WORK/status.out"
 grep -q 'İPTAL EDİLDİ' "$WORK/status.out"
 grep -q 'APT repository metadata' "$WORK/status.out"
 
+# Render deterministic package totals without invoking any update command.
+# A real pseudo-terminal is needed to exercise auto color detection.
+python3 - "$SYSUP" "$HOME/.local/state/kubuntu-config/summary.json" <<'PY'
+import json
+import os
+import subprocess
+import sys
+
+sysup, path = sys.argv[1:]
+env = dict(os.environ, SYSUP=sysup, TERM='xterm-256color')
+env.pop('NO_COLOR', None)
+rows = (
+    ('updated', 'Güncellenen', '1;32'),
+    ('installed', 'Yeni yüklenen', '1;36'),
+    ('removed', 'Kaldırılan', '1;31'),
+)
+
+def render(tty, extra=None):
+    command = ['script', '-qec', 'bash "$SYSUP" summary', '/dev/null'] if tty else [
+        'bash', sysup, 'summary'
+    ]
+    return subprocess.check_output(command, env=dict(env, **(extra or {})), text=True)
+
+for counts in ((0, 0, 0), (6, 0, 0), (6, 2, 1)):
+    changes = [
+        {'kind': kind, 'name': f'fixture-{kind}-{i}', 'before': '1', 'after': '2'}
+        for (kind, _, _), count in zip(rows, counts)
+        for i in range(count)
+    ]
+    data = {
+        'status': 'completed',
+        'stages': [{'key': 'apt_upgrade', 'outcome': 'success'}],
+        'updates': {'apt_upgrade': {'status': 'ok', 'changes': changes}},
+    }
+    with open(path, 'w', encoding='utf-8') as handle:
+        json.dump(data, handle)
+    plain = render(False)
+    colored = render(True)
+    no_color = render(True, {'NO_COLOR': '1'})
+    dumb = render(True, {'TERM': 'dumb'})
+    for output in (plain, no_color, dumb):
+        assert '\x1b' not in output, repr(output)
+        assert 'PAKET DEĞİŞİKLİKLERİ TOPLAMI' in output, output
+    assert '\x1b[1;36m  PAKET DEĞİŞİKLİKLERİ TOPLAMI\x1b[0m' in colored, repr(colored)
+    for (_, label, tone), count in zip(rows, counts):
+        prefix = f'  {label:<15}: '
+        value = f'{count:>5}'
+        for output in (plain, no_color, dumb):
+            assert prefix + value in output, output
+        expected = f'\x1b[{tone}m{prefix}{value}\x1b[0m'
+        assert expected in colored, repr(colored)
+PY
+
 echo '[PASS] sysup error isolation, resume, cancellation and readable final summaries (mocked)'

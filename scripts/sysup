@@ -277,8 +277,15 @@ else:
             print(f'    [{tag}] {name}: {old} → {new}')
     if not shown:
         print('  Bu çalışmada paket güncelleme aşaması yürütülmedi.')
-    print(f"  Toplam: {total['updated']} güncellendi, "
-          f"{total['installed']} yüklendi, {total['removed']} kaldırıldı.")
+    print(c('─' * 75, '90'))
+    print(c('  PAKET DEĞİŞİKLİKLERİ TOPLAMI', '1;36'))
+    for kind, label, tone in (
+        ('updated', 'Güncellenen', '1;32'),
+        ('installed', 'Yeni yüklenen', '1;36'),
+        ('removed', 'Kaldırılan', '1;31'),
+    ):
+        count = total[kind]
+        print(c(f"  {label:<15}: {count:>5}", tone))
 if 'reboot_required' in summary:
     print('  Yeniden başlatma (APT işareti): ' +
           (c('GEREKLİ', '1;33') if summary['reboot_required']
