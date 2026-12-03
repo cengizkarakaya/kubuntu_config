@@ -33,11 +33,12 @@ for pkg in "${pkgs[@]}"; do
 done
 if (("${#available[@]}" > 0)); then
   # No optional/recommended application extensions; dependency packages remain allowed.
-  if ! sudo apt-get install -y --no-install-recommends --no-remove "${available[@]}"; then
+  install_flags=(-y --no-install-recommends --no-remove)
+  if ! sudo apt-get install "${install_flags[@]}" "${available[@]}"; then
     echo '[WARN] Bulk APT transaction failed. Trying individual packages to identify failures.'
     for pkg in "${available[@]}"; do
       if ! dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null | grep -qx 'install ok installed'; then
-        if ! sudo apt-get install -y --no-install-recommends "$pkg"; then missing+=("$pkg [APT installation failed]"); fi
+        if ! sudo apt-get install "${install_flags[@]}" "$pkg"; then missing+=("$pkg [APT installation failed]"); fi
       fi
     done
   fi

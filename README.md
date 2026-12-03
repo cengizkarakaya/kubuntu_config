@@ -30,7 +30,17 @@ bash scripts/version-audit.sh
 Bootstrap is fail-fast, uses an exclusive lock and records logs under
 `~/.local/state/kubuntu-config/`. Resolve failures before retrying; never
 run it with sudo. Use `--skip-plasma` on bootstrap and verify to preserve
-existing Plasma settings. Do not rerun full bootstrap for a single application.
+desktop preferences and default applications. Theme assets and terminal tools
+are still installed; this option cannot be combined with `--restore-launchers`.
+After full bootstrap, `kubuntu-verify` links to this checkout and can run from
+another directory; keep the checkout in place and pass `--skip-plasma` when
+appropriate. Do not rerun full bootstrap for a single application.
+
+Bootstrap runs local verification and saves a private installed-version report
+before the separate online freshness audit. Exit status 3 means local
+verification passed but freshness did not; retry the audit alone rather than
+reinstalling. Core-only bootstrap verifies and records just its own packages
+and skips the full-workstation audit.
 
 ## What is installed
 

@@ -62,3 +62,21 @@ The on-host audit guarantees the configured-channel candidate only.
 It **cannot** guarantee each upstream latest patch matches the stable Kubuntu
 platform. Any claim of universal "upstream latest" without checking each
 vendor's current release would be inaccurate.
+
+## Installed version report vs. freshness audit
+
+The installed-version report is a local TSV snapshot of managed components, not
+an online freshness check or a full system inventory. Bootstrap writes it to
+`~/.local/state/kubuntu-config/installed-versions.tsv` with owner-only file
+permissions. To refresh the report separately, run
+`bash scripts/installed-versions.sh` from the repo (add `--core-only` or
+`--with-science` to match the bootstrap scope). The latest successful snapshot
+replaces the previous one. Store any copy you want to retain outside this public
+checkout.
+
+The `expected_channel` column describes the installation policy, not proof of
+where an existing artifact came from. Flatpak reports the local commit and
+whether the recorded remote is Flathub; no remote URL is included. The report
+does not query remote services, change packages or replace `verify.sh` or the
+strict online `scripts/version-audit.sh`. A missing version is marked
+`unavailable`; an existing user-local ble.sh remains `unverified`.

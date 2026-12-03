@@ -37,6 +37,10 @@ jobs:
           python3 -B tests/test-bash-modes.py
       - name: Exercise installer failure paths without APT, Flatpak or sudo changes
         run: bash tests/test-installers.sh
+      - name: Verify bootstrap preview, desktop protection and audit separation (mocked)
+        run: |
+          bash tests/test-bootstrap.sh
+          bash tests/test-installed-versions.sh
       - name: Test opt-in network-monitoring profile (no Docker daemon or APT changes)
         run: bash tests/test-network-monitoring.sh
       - name: Test narrow NetAlertX API nftables guard (no host firewall writes)

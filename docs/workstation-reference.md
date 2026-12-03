@@ -15,6 +15,7 @@ a reliable network. Do not run the bootstrap with sudo.
 sudo apt-get update && sudo apt-get install -y git
 git clone https://github.com/cengizkarakaya/kubuntu_config.git
 cd kubuntu_config
+bash bootstrap.sh --plan       # read-only preview of the chosen profile
 bash bootstrap.sh --core-only   # fast first stage: Brave for ChatGPT
 bash bootstrap.sh               # install/update core packages, theme and native KDE settings
 bash bootstrap.sh --with-science # OPTIONAL: signed scientific/electronics package profile
@@ -377,11 +378,12 @@ upstream latest" for every KDE and creative app. AI agents MUST check official
 vendor release information before promising that, and report discrepancies.
 Do not silently substitute third-party repositories or beta builds.
 
-`scripts/version-audit.sh` provides a strict installed-vs-configured-repository
-check after bootstrap. GitHub release lookups can fail due to rate limits or
-network outages; bootstrap then **fails rather than installing unverifiable
-binaries**. Installed versions can change after the audit as new releases
-appear. See `docs/version-policy.md` and `AGENTS.md`.
+Installation-time signature and checksum checks still fail closed.
+Local verification and the private installed-version report are separate from
+`scripts/version-audit.sh`, which strictly compares the installation against
+currently available versions in the configured channels. A rate limit, network
+outage or newly published version during the online audit does not undo the
+local verification result. See [version policy](version-policy.md).
 
 VS Code and Brave are installed from their official signed repositories.
 Flatpak apps use the Flathub remote in **user** scope. GitHub release assets (Herdr and FiraCode) are resolved at runtime
