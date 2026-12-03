@@ -6,19 +6,27 @@ trap 'rm -rf -- "$work"' EXIT
 mkdir -p "$work/mock-bin" "$work/home" "$work/flatpak-state"
 export HOME="$work/home"
 export MOCK_LOG="$work/log"
+export MOCK_APT_STATE="$work/apt-state"
+mkdir -p "$MOCK_APT_STATE"
 export MOCK_FLAT_STATE="$work/flatpak-state"
 : > "$MOCK_LOG"
 cat > "$work/mock-bin/apt-cache" <<'EOF'
 #!/usr/bin/env bash
+[[ "$2" == goodpkg || "$2" == otherpkg ]] || exit 1
 case "$1" in
-  show) [[ "$2" == goodpkg ]] ;;
-  policy) [[ "$2" == goodpkg ]] || exit 1; printf 'goodpkg:\n  Installed: 2.0\n  Candidate: 2.0\n' ;;
+  show) exit 0 ;;
+  policy) printf '%s:\n  Installed: 2.0\n  Candidate: 2.0\n' "$2" ;;
   *) exit 2 ;;
 esac
 EOF
 cat > "$work/mock-bin/dpkg-query" <<'EOF'
 #!/usr/bin/env bash
-[[ "${*: -1}" == goodpkg ]] || exit 1
+pkg="${*: -1}"
+if [[ "${MOCK_APT_FALLBACK:-}" == 1 ]]; then
+  [[ -f "$MOCK_APT_STATE/$pkg" ]] || exit 1
+else
+  [[ "$pkg" == goodpkg ]] || exit 1
+fi
 case "$*" in
   *Status*) printf 'install ok installed\n' ;;
   *Version*) printf '2.0' ;;
@@ -34,6 +42,10 @@ cat > "$work/mock-bin/sudo" <<'EOF'
 #!/usr/bin/env bash
 printf 'sudo: %s\n' "$*" >> "$MOCK_LOG"
 [[ "$1" == apt-get ]] || exit 1
+if [[ "${MOCK_APT_FALLBACK:-}" == 1 ]]; then
+  [[ "${*: -2}" != 'goodpkg otherpkg' ]] || exit 42
+  touch "$MOCK_APT_STATE/${*: -1}"
+fi
 exit 0
 EOF
 cat > "$work/mock-bin/flatpak" <<'EOF'
@@ -65,6 +77,19 @@ printf 'goodpkg\n' > "$work/apt.txt"
 bash "$ROOT/scripts/install-apt.sh" "$work/apt.txt"
 [[ ! -e "$HOME/.local/state/kubuntu-config/apt-unavailable.txt" ]]
 grep -q 'sudo: apt-get install' "$MOCK_LOG"
+# Force a failed bulk transaction, then exercise both individual installs.
+: > "$MOCK_LOG"
+printf 'goodpkg\notherpkg\n' > "$work/apt.txt"
+MOCK_APT_FALLBACK=1 bash "$ROOT/scripts/install-apt.sh" "$work/apt.txt"
+[[ "$(wc -l < "$MOCK_LOG")" -eq 3 ]]
+grep -Fxq 'sudo: apt-get install -y --no-install-recommends --no-remove goodpkg otherpkg' "$MOCK_LOG"
+for pkg in goodpkg otherpkg; do
+  grep -Fxq "sudo: apt-get install -y --no-install-recommends --no-remove $pkg" "$MOCK_LOG" || {
+    echo "[FAIL] APT fallback did not preserve the no-removals policy for $pkg" >&2
+    exit 1
+  }
+done
+echo '[PASS] Bulk and individual APT installs both disallow removals'
 printf 'goodpkg\nmissingpkg\n' > "$work/apt.txt"
 if bash "$ROOT/scripts/install-apt.sh" "$work/apt.txt"; then
   echo '[FAIL] APT installer accepted a missing package' >&2; exit 1

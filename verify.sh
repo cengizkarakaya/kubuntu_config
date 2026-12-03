@@ -1,14 +1,24 @@
 #!/usr/bin/env bash
 set -uo pipefail
-ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+VERIFY_SCRIPT="$(readlink -f -- "${BASH_SOURCE[0]}")" || exit 2
+ROOT="$(dirname -- "$VERIFY_SCRIPT")"
+[[ -r "$ROOT/scripts/ble-provider.sh" ]] || {
+  echo '[FAIL] Run verify.sh from an intact kubuntu_config checkout.' >&2
+  exit 2
+}
 # Mirror bootstrap.sh's user-local PATH so verification works in the same
 # terminal session without logout or re-sourcing ~/.bashrc.
 export PATH="$HOME/.cargo/bin:$HOME/.local/bin:$PATH"
 # shellcheck source=scripts/ble-provider.sh
 source "$ROOT/scripts/ble-provider.sh"
 SKIP_PLASMA=0
+CORE_ONLY=0
 for arg in "$@"; do
-  case "$arg" in --skip-plasma) SKIP_PLASMA=1 ;; *) echo "Unknown argument: $arg" >&2; exit 2 ;; esac
+  case "$arg" in
+    --skip-plasma) SKIP_PLASMA=1 ;;
+    --core-only) CORE_ONLY=1 ;;
+    *) echo "Unknown argument: $arg" >&2; exit 2 ;;
+  esac
 done
 PASS=0 WARN=0 FAIL=0
 ok()   { printf 'PASS  %-22s %s\n' "$1" "$2"; ((PASS+=1)); }
@@ -19,6 +29,15 @@ installed() { dpkg-query -W -f='${Status}' "$1" 2>/dev/null | grep -qx 'install 
 echo '=== Kubuntu_Config checks (READ-ONLY; no hardware or account changes) ==='
 source /etc/os-release
 [[ "${ID:-}" == ubuntu ]] && ok distro "$PRETTY_NAME" || fail distro 'Ubuntu/Kubuntu required'
+if ((CORE_ONLY)); then
+  for pkg in ca-certificates curl gnupg git brave-browser; do
+    installed "$pkg" && ok apt "$pkg" || fail apt "$pkg absent"
+  done
+  has brave-browser && ok command brave-browser || fail command 'Brave executable missing'
+  printf '\nSUMMARY PASS=%d WARN=%d FAIL=%d\n' "$PASS" "$WARN" "$FAIL"
+  ((FAIL==0))
+  exit
+fi
 has plasmashell && ok desktop 'KDE Plasma detected' || fail desktop 'KDE Plasma not found'
 if [[ "${XDG_SESSION_TYPE:-}" == wayland ]]; then
   ok session 'Wayland'
@@ -110,29 +129,27 @@ fi
 [[ -s "$HOME/.local/share/color-schemes/KubuntuNord.colors" ]] && ok theme 'KubuntuNord' || fail theme 'Nord KDE palette missing'
 [[ -s "$HOME/.local/share/themes/Nordic/index.theme" && -s "$HOME/.local/share/themes/Nordic/gtk-3.0/gtk.css" ]] && ok theme 'Nordic GTK' || fail theme 'Nordic GTK missing'
 [[ -s "$HOME/.local/share/icons/Nordzy-dark/index.theme" ]] && ok theme 'Nordzy-dark icons' || fail theme 'Nordzy-dark icons missing'
-if has kreadconfig6; then
+if ((SKIP_PLASMA==0)) && has kreadconfig6; then
   val="$(kreadconfig6 --file kdeglobals --group General --key ColorScheme 2>/dev/null)"
   [[ "$val" == BreezeDark ]] && ok kde 'Breeze Dark palette selected (user preference)' || fail kde "ColorScheme=$val (expected BreezeDark)"
-  if ((SKIP_PLASMA==0)); then
-    val="$(kreadconfig6 --file kwinrc --group Desktops --key Number 2>/dev/null)"
-    if [[ "$val" =~ ^[1-9][0-9]*$ ]]; then
-      ok kde "$val virtual desktops (user preference preserved)"
-    elif [[ -z "$val" ]]; then
-      warn kde 'Virtual-desktop count uses the Plasma default'
-    else
-      fail kde "Invalid virtual-desktop count=$val"
-    fi
-    val="$(kreadconfig6 --file kwinrc --group Plugins --key poloniumEnabled 2>/dev/null)"
-    [[ "$val" != true ]] && ok kde 'Polonium disabled (native KWin)' || fail kde 'Polonium re-enabled'
-    val="$(kreadconfig6 --file kwinrc --group Plugins --key krohnkiteEnabled 2>/dev/null)"
-    [[ "$val" != true ]] && ok kde 'Kröhnkite disabled' || fail kde 'Kröhnkite is enabled; native KWin expected'
-    desktopfile="$HOME/.config/kglobalshortcutsrc"
-    if [[ -f "$desktopfile" ]]; then ok shortcut 'KDE shortcut config present' && warn shortcut 'Actual shortcut activation requires relogin/manual GUI check'; else fail shortcut 'KDE shortcut config absent'; fi
-    if bash "$ROOT/plasma/shortcuts.sh" --check-calculator >/dev/null; then
-      ok shortcut 'Qalculate! Flatpak Calculator mapping stored'
-    else
-      warn shortcut 'Review Qalculate! Calculator key in KDE; see plasma/shortcuts.md'
-    fi
+  val="$(kreadconfig6 --file kwinrc --group Desktops --key Number 2>/dev/null)"
+  if [[ "$val" =~ ^[1-9][0-9]*$ ]]; then
+    ok kde "$val virtual desktops (user preference preserved)"
+  elif [[ -z "$val" ]]; then
+    warn kde 'Virtual-desktop count uses the Plasma default'
+  else
+    fail kde "Invalid virtual-desktop count=$val"
+  fi
+  val="$(kreadconfig6 --file kwinrc --group Plugins --key poloniumEnabled 2>/dev/null)"
+  [[ "$val" != true ]] && ok kde 'Polonium disabled (native KWin)' || fail kde 'Polonium re-enabled'
+  val="$(kreadconfig6 --file kwinrc --group Plugins --key krohnkiteEnabled 2>/dev/null)"
+  [[ "$val" != true ]] && ok kde 'Kröhnkite disabled' || fail kde 'Kröhnkite is enabled; native KWin expected'
+  desktopfile="$HOME/.config/kglobalshortcutsrc"
+  if [[ -f "$desktopfile" ]]; then ok shortcut 'KDE shortcut config present' && warn shortcut 'Actual shortcut activation requires relogin/manual GUI check'; else fail shortcut 'KDE shortcut config absent'; fi
+  if bash "$ROOT/plasma/shortcuts.sh" --check-calculator >/dev/null; then
+    ok shortcut 'Qalculate! Flatpak Calculator mapping stored'
+  else
+    warn shortcut 'Review Qalculate! Calculator key in KDE; see plasma/shortcuts.md'
   fi
 fi
 if ((SKIP_PLASMA==0)); then
@@ -209,7 +226,7 @@ else warn service 'libvirt service/socket inactive'; fi
 if [[ -f "$HOME/.local/state/kubuntu-config/apt-unavailable.txt" ]]; then
   fail packages 'Unresolved APT package report exists'
 fi
-if has xdg-mime; then
+if ((SKIP_PLASMA==0)) && has xdg-mime; then
   mime="$(xdg-mime query default x-scheme-handler/https 2>/dev/null)"
   [[ "$mime" == *firefox* ]] && ok default-app "HTTPS $mime" || warn default-app "HTTPS $mime (expected Firefox; check scripts/setup-defaults.sh)"
 fi

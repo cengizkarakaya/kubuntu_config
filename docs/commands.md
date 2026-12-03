@@ -6,10 +6,10 @@ can change software, configuration or data; read the corresponding guide first.
 
 | Area | Preview / inspection | Explicit operation |
 | --- | --- | --- |
-| Core installation | `bash verify.sh` | `bash bootstrap.sh --core-only` or `bash bootstrap.sh` |
+| Core installation | `bash bootstrap.sh --plan`, `bash verify.sh` | `bash bootstrap.sh --core-only` or `bash bootstrap.sh` |
 | Preserve Plasma | `bash verify.sh --skip-plasma` | `bash bootstrap.sh --skip-plasma` |
 | Science APT | `bash scripts/install-science.sh --plan` | `bash scripts/install-science.sh --install` |
-| Versions | `bash scripts/version-audit.sh` | None (audit only) |
+| Versions | `bash scripts/version-audit.sh` (online freshness) | `bash scripts/installed-versions.sh` (writes a private local report) |
 | Maintenance | `sysup check`, `sysup status`, `sysup summary`, `sysup logs`, `sysup doctor` | `sysup apply`, `sysup auto`, `sysup resume`, `sysup resume --auto`, `sysup cancel` |
 | Shell/terminal | `bash scripts/check-shell-terminal.sh` | See workstation reference |
 | GPU | `bash scripts/gpu-diagnostics.sh` | Manual driver management only |

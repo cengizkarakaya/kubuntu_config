@@ -1,6 +1,13 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+ASSETS_ONLY=0
+case "${1:-}" in
+  '') ;;
+  --assets-only) ASSETS_ONLY=1 ;;
+  *) echo 'Usage: bash themes/setup.sh [--assets-only]' >&2; exit 2 ;;
+esac
+(( $# <= 1 )) || { echo 'Too many arguments.' >&2; exit 2; }
 mkdir -p "$HOME/.local/share/color-schemes" "$HOME/.local/share/fonts/FiraCodeNerd" "$HOME/.local/share/themes"
 install -m644 "$ROOT/themes/KubuntuNord.colors" "$HOME/.local/share/color-schemes/KubuntuNord.colors"
 # Always resolve the latest STABLE Nerd Font release, with published SHA-256.
@@ -51,6 +58,11 @@ if [[ ! -s "$target/index.theme" || ! -s "$target/gtk-3.0/gtk.css" ]]; then
   cp -a "$tmp/stage/." "$target/"
   rm -rf -- "$tmp"
   trap - EXIT
+fi
+if ((ASSETS_ONLY)); then
+  bash "$ROOT/themes/install-nordzy-icons.sh" --assets-only
+  echo '[OK] Theme assets installed; desktop preferences unchanged'
+  exit 0
 fi
 if command -v kwriteconfig6 >/dev/null; then
   kwriteconfig6 --file kdeglobals --group General --key ColorScheme BreezeDark

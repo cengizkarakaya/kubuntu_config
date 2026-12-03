@@ -4,6 +4,13 @@ Changes to repository configuration and tooling are recorded here. This is not a
 
 ## Unreleased
 
+### Bootstrap safety and verification
+
+- Keep APT's no-removals safeguard on individual-package fallback attempts.
+- Add a read-only bootstrap plan and preserve Plasma preferences when requested.
+- Keep standalone verification usable outside the current working directory.
+- Record local installed versions separately from online freshness checks.
+
 ### Optional panel monitoring
 
 - Document the reviewed KVitals 3.4.0 source pin, private panel recovery and
