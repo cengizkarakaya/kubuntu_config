@@ -12,7 +12,7 @@ can change software, configuration or data; read the corresponding guide first.
 | Versions | `bash scripts/version-audit.sh` | None (audit only) |
 | Maintenance | `sysup check`, `sysup status`, `sysup summary`, `sysup logs`, `sysup doctor` | `sysup apply`, `sysup auto`, `sysup resume`, `sysup resume --auto`, `sysup cancel` |
 | Shell/terminal | `bash scripts/check-shell-terminal.sh` | See workstation reference |
-| GPU | `bash scripts/gpu-diagnostics.sh` | Manual driver management only |
+| Hardware and GPU | `/usr/bin/python3 scripts/hardware-provision.py --plan`, `bash scripts/gpu-diagnostics.sh` | [Interactive hardware provisioning](hardware-provisioning.md) |
 | Hardware | See [hardware diagnostics](hardware-diagnostics.md) | Manual service activation only |
 | Dual boot | `bash scripts/dualboot-diagnostics.sh`, `bash scripts/configure-dualboot.sh --dry-run` | `bash scripts/configure-dualboot.sh --apply` (typed confirmation) |
 | KDE menu | `bash scripts/menu-backup.sh --plan-restore` | `--capture`, `--prepare-private`, `--restore` (same script, separate actions) |

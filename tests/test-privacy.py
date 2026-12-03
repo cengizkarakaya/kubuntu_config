@@ -48,6 +48,8 @@ class PrivacyTests(unittest.TestCase):
         for path in ("backups/application-launcher/snapshot/sample.desktop",
                      "conda/environments/sample.full.yml", "conda/locks/sample.txt",
                      "inventory/capture.json", "hosts/private/profile.md",
+                     "hardware/private/sample.json", "hardware/reports/sample.txt",
+                     "hardware-private/sample.json",
                      "docs/host-acceptance-example.md", "data/.env",
                      "data/hidden.bundle", "menu-portable/sample.menu"):
             self.write(path, b"synthetic\n")

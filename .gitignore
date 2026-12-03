@@ -16,3 +16,7 @@ __pycache__/
 /builds/private/
 /inventory/*
 !/inventory/README.md
+
+/hardware/private/
+/hardware/reports/
+/hardware-private/

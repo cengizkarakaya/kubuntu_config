@@ -62,6 +62,10 @@ Very large, nonessential KiCad 3D models and demonstration/docs packages are in 
 
 ## Hardware diagnostics
 
+The mandatory [hardware gate](hardware-provisioning.md) runs before applications,
+including core-only. Reboot and rerun after driver or kernel package changes;
+review unresolved devices before proceeding.
+
 `inxi`, `rasdaemon` and `ddcutil` are included in the core manifest. Check package versions, service state, RAS records and display access as described in [hardware-diagnostics.md](hardware-diagnostics.md). Keep actual device identifiers and diagnostics private.
 
 ## Non-APT installations: restore separately and verify

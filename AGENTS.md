@@ -14,15 +14,22 @@ The rules below are mandatory; optional profiles remain explicitly opt-in.
   layout; never run during bootstrap or sysup. Keep host values private.
 - Do not restart the SDDM service to apply greeter preferences; verify on the
   next normal login. Preserve unrelated entries in SDDM configuration files.
-- Do not alter NVIDIA drivers, firmware, partition table, EFI or GRUB
-  automatically. Do not remove unrelated packages or overwrite user dotfiles.
+- Hardware provisioning is mandatory before applications, including core-only.
+  Follow [hardware provisioning](docs/hardware-provisioning.md); compare Ubuntu
+  recommendations against official vendor stable compatibility information.
+  Only the interactive hardware gate may install reviewed Ubuntu driver,
+  kernel, microcode and Linux firmware packages. Never answer its human prompt,
+  bypass a failed check, remove packages, disable Secure Boot, flash device
+  firmware, or manually alter partition table, EFI or GRUB. Reboot and rerun
+  after hardware package changes. Keep unresolved devices explicit.
+- Do not overwrite user dotfiles.
 - Before execution, examine `packages/apt.txt`, `packages/flatpak.tsv`,
   `README.md`, `docs/version-policy.md`, `docs/arch-parity.md` and
   the actual target machine state.
 - For each APT application, compare installed/candidate with an **official
   upstream release** when possible. If Kubuntu's candidate lags, report it
   clearly; ask permission before selecting a safe, supported alternative.
-- Use `bash bootstrap.sh --core-only` for the Brave-only phase; full
+- Use `bash bootstrap.sh --core-only` for the hardware-first Brave phase; full
   `bash bootstrap.sh` for installation. Use `--skip-plasma` when
   explicitly preserving all existing Plasma settings.
 - After installing, use `bash verify.sh` and

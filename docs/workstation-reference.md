@@ -3,7 +3,9 @@
 A KDE Plasma port of [Arch_Config](https://github.com/cengizkarakaya/Arch_Config)
 (reference commit `56c882afbd385a905b419193aa72520a688d56ea`).
 Designed for Kubuntu 26.04+ with **Plasma Wayland** (26.10 preferred for testing).
-No partitioning, UEFI/GRUB, kernel, NVIDIA driver or firmware mutation.
+No automatic partitioning, manual UEFI/GRUB changes or firmware flashing.
+Reviewed Ubuntu hardware packages are handled first by the mandatory
+[hardware provisioning gate](hardware-provisioning.md).
 
 ## Install on a fresh Kubuntu desktop
 
@@ -15,7 +17,7 @@ a reliable network. Do not run the bootstrap with sudo.
 sudo apt-get update && sudo apt-get install -y git
 git clone https://github.com/cengizkarakaya/kubuntu_config.git
 cd kubuntu_config
-bash bootstrap.sh --core-only   # fast first stage: Brave for ChatGPT
+bash bootstrap.sh --core-only   # hardware gate, then Brave for ChatGPT
 bash bootstrap.sh               # install/update core packages, theme and native KDE settings
 bash bootstrap.sh --with-science # OPTIONAL: signed scientific/electronics package profile
 bash verify.sh
@@ -425,7 +427,9 @@ install -Dm755 scripts/sysup "$HOME/.local/bin/sysup"
 sysup summary  # previous runs cannot be reconstructed retroactively
 ```
 
-NVIDIA installation and CUDA remain **outside bootstrap**. Run
+Ubuntu-recommended NVIDIA driver installation is now part of the early,
+interactive [hardware gate](hardware-provisioning.md). CUDA toolkit installation
+and migrations requiring package removal remain separate. Run
 `bash scripts/gpu-diagnostics.sh` for safe, read-only NVIDIA/Vulkan/OpenGL
 inventory. This is not a real Blender OptiX, CUDA, NVENC or multimonitor
 stability test; validate these in the applications manually. Static checks do not prove application-level GPU acceleration.

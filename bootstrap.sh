@@ -11,7 +11,7 @@ for arg in "$@"; do
     --skip-plasma) SKIP_PLASMA=1 ;;
     --with-science) WITH_SCIENCE=1 ;;
     --restore-launchers) RESTORE_LAUNCHERS=1 ;;
-    -h|--help) printf 'Usage: bash bootstrap.sh [--core-only] [--skip-plasma]\n'; exit 0 ;;
+    -h|--help) printf 'Usage: bash bootstrap.sh [--core-only] [--skip-plasma] [--with-science] [--restore-launchers]\n'; exit 0 ;;
     *) printf 'Unknown argument: %s\n' "$arg" >&2; exit 2 ;;
   esac
 done
@@ -23,7 +23,8 @@ STATE="$HOME/.local/state/kubuntu-config"
 mkdir -p "$STATE"
 exec 9>"$STATE/bootstrap.lock"
 flock -n 9 || { echo 'Another bootstrap instance is running' >&2; exit 1; }
-LOG="$STATE/bootstrap-$(date +%Y%m%d-%H%M%S)-$$.log"
+LOG="$STATE/bootstrap-$(date +%Y%m%d-%H%M%S)-$.log"
+install -m600 /dev/null "$LOG"
 exec > >(tee -a "$LOG") 2>&1
 CURRENT_STAGE='preflight'
 report_bootstrap_error() {
@@ -50,7 +51,17 @@ stage() {
   "$@"
   echo "[OK] $CURRENT_STAGE"
 }
-stage 'APT prerequisites and cache' bash -c 'sudo apt-get update && sudo apt-get install -y ca-certificates curl gnupg git'
+stage 'APT metadata for hardware' sudo apt-get update --error-on=any
+CURRENT_STAGE='Hardware provisioning (interactive; reboot if changed)'
+# Keep device inventory and transaction details out of the general log.
+[[ -t 0 ]] && [[ -w /dev/tty ]] || { echo '[FAIL] Private interactive terminal required.' >&2; exit 1; }
+for tool in /usr/bin/ubuntu-drivers /usr/bin/mokutil /usr/sbin/modprobe; do
+  [[ -x "$tool" ]] || { echo '[FAIL] Hardware detector prerequisites missing; see docs/hardware-provisioning.md.' >&2; exit 1; }
+done
+/usr/bin/python3 -c 'import apt, apt_pkg'
+/usr/bin/python3 "$ROOT/scripts/hardware-provision.py" --apply </dev/tty >/dev/tty 2>&1
+echo '[OK] Hardware gate completed; details remain in the local terminal.'
+stage 'APT prerequisites and cache' sudo apt-get install -y ca-certificates curl gnupg git
 stage 'Brave browser' bash "$ROOT/scripts/install-brave.sh"
 command -v brave-browser >/dev/null || { echo '[FAIL] Brave was not installed' >&2; exit 1; }
 if ((CORE_ONLY)); then echo '[OK] Core-only finished. Run bash bootstrap.sh to continue.'; exit 0; fi
@@ -93,4 +104,4 @@ else
   bash "$ROOT/verify.sh"
 fi
 echo '[OK] Installation inventory verified. Sign out and in; test actual KWin shortcuts and apps.'
-echo 'No NVIDIA drivers, firmware, disk partitions, EFI or GRUB were modified.'
+echo 'Hardware packages were reviewed first. No device firmware flashing or manual disk/EFI/GRUB changes were performed.'
