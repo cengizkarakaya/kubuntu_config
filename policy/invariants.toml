@@ -5,11 +5,11 @@ forbidden = [
   "dolphin-plugins", "gimp-gmic", "kicad-packages3d", "frei0r-plugins",
   "swh-plugins", "gstreamer1.0-plugins-base", "gstreamer1.0-plugins-good",
   "gstreamer1.0-plugins-bad", "gstreamer1.0-plugins-ugly",
-  "gstreamer1.0-libav", "zathura-pdf-poppler", "zellij", "spectacle", "helix", "bottom", "qalculate-qt",
+  "gstreamer1.0-libav", "zathura-pdf-poppler", "zellij", "spectacle", "helix", "bottom", "qalculate-qt", "thunderbird",
 ]
 
 [flatpak]
-required = ["md.obsidian.Obsidian", "org.localsend.localsend_app", "org.freecad.FreeCAD", "net.ankiweb.Anki", "io.github.Qalculate.qalculate-qt"]
+required = ["md.obsidian.Obsidian", "org.localsend.localsend_app", "org.freecad.FreeCAD", "net.ankiweb.Anki", "io.github.Qalculate.qalculate-qt", "eu.betterbird.Betterbird"]
 forbidden = ["org.localsend.localsend", "net.cozic.joplin_desktop"]
 
 [bootstrap]
