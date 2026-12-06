@@ -38,7 +38,7 @@ The default installation uses native KWin without an automatic tiler.
 - `packages/apt.txt`: CLI and terminal emulators (Alacritty plus optional-use Cool Retro Term), KDE (including `kde-spectacle`), graphic/engineering (including LabPlot and Cantor), desktop and virtualization applications
 - `scripts/install-helix.sh`: newest verified official stable Helix release with runtime assets (not available as Kubuntu 26.10 APT package)
 - `scripts/install-bottom.sh`: newest verified official stable Bottom (btm) release (not available as Kubuntu 26.10 APT package)
-- `packages/flatpak.tsv`: Obsidian, Zotero, OrcaSlicer, LocalSend, KStars, Anki, FreeCAD and Qalculate! Qt
+- `packages/flatpak.tsv`: Obsidian, Zotero, OrcaSlicer, LocalSend, KStars, Anki, FreeCAD, Qalculate! Qt and Betterbird
 - `scripts/install-rust.sh`: stable Rust via existing or APT-provided rustup; missing rustup is a hard error with manual recovery guidance
 - `scripts/setup-yazi-apt.sh`: official signed stable Yazi APT source (Yazi is not in the default Kubuntu archive)
 - `scripts/install-herdr.sh`: newest official STABLE Herdr Linux release, verified against GitHub-published SHA-256
@@ -749,3 +749,46 @@ the guard. Git pulls alone never activate this system-level rule.
 - [Encrypted Restic backup](backup-and-recovery.md)
 
 These tools do not run from bootstrap or sysup. Raw captures, backup data and unreviewed environment exports must remain private. Real host restore and verification are separate steps.
+
+## Betterbird mail client (user Flatpak)
+
+The default manifest installs Betterbird from Flathub instead of the
+Thunderbird APT/Snap transition package. The full desktop bootstrap sets
+the mailto and message/rfc822 defaults and creates a per-user autostart
+entry if none exists. The desktop configuration is skipped by
+`--skip-plasma`; customized autostart files are preserved. No packages are
+removed, and existing Thunderbird data is not migrated automatically.
+
+For an existing installation, run:
+
+```bash
+flatpak install --user flathub eu.betterbird.Betterbird
+bash scripts/setup-defaults.sh
+xdg-mime query default x-scheme-handler/mailto
+```
+
+The existing user Flatpak update, version audit and sysup paths cover
+Betterbird. Configure the following in its own UI after creating a profile
+and signing in; no live profile is read, generated or copied into Git.
+
+In Settings > General > Config Editor, set these existing Boolean
+preferences to true: `mail.biff.show_tray_icon`,
+`mail.biff.show_tray_icon_always`, `mail.minimizeToTray`,
+`mail.closeToTray`, `mail.startupMinimized`, and
+`mail.biff.show_alert`. Under Settings > Appearance enable Hide system
+window titlebar so the application window controls work with Wayland.
+Select View > Layout > Vertical View. See the
+[official tray documentation](https://www.betterbird.eu/expert-tips/).
+
+Keep account addresses, authentication tokens, passwords, message stores,
+address books, and actual profiles private. Do not open a newer Thunderbird
+profile directly with an older ESR-based Betterbird. Configure accounts
+separately using OAuth2 where supported. Review and back up local-only
+data before any manual removal of Thunderbird; remove an old Thunderbird
+autostart only after reviewing it. Never automate package removal.
+
+On the real KDE session verify that login starts Betterbird in the tray,
+the close button returns it there, the tray icon restores the window,
+and a test message produces a desktop notification. Check both MIME
+defaults. Static CI checks the installation and desktop configuration
+logic, not actual GUI or mail delivery.

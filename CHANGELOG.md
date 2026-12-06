@@ -4,6 +4,8 @@ Changes to repository configuration and tooling are recorded here. This is not a
 
 ## Unreleased
 
+- Replace the Thunderbird APT/Snap manifest entry with Betterbird from user Flathub; configure KDE mail defaults and non-overwriting autostart, verify and test the integration, and document private in-app tray preferences.
+
 ### Bootstrap safety and verification
 
 - Keep APT's no-removals safeguard on individual-package fallback attempts.

@@ -229,6 +229,16 @@ fi
 if ((SKIP_PLASMA==0)) && has xdg-mime; then
   mime="$(xdg-mime query default x-scheme-handler/https 2>/dev/null)"
   [[ "$mime" == *firefox* ]] && ok default-app "HTTPS $mime" || warn default-app "HTTPS $mime (expected Firefox; check scripts/setup-defaults.sh)"
+  for mail_type in x-scheme-handler/mailto message/rfc822; do
+    mail_default="$(xdg-mime query default "$mail_type" 2>/dev/null || true)"
+    [[ "$mail_default" == eu.betterbird.Betterbird.desktop ]] && ok default-app "$mail_type Betterbird" || warn default-app "$mail_type not Betterbird; review scripts/setup-defaults.sh"
+  done
+  mail_autostart="${XDG_CONFIG_HOME:-$HOME/.config}/autostart/betterbird.desktop"
+  if [[ -f "$mail_autostart" ]] && grep -Fxq 'Exec=/usr/bin/flatpak run eu.betterbird.Betterbird' "$mail_autostart" && ! grep -Eiq '^Hidden[[:space:]]*=[[:space:]]*true' "$mail_autostart"; then
+    ok desktop 'Betterbird autostart entry present'
+  else
+    warn desktop 'Review Betterbird autostart entry'
+  fi
 fi
 echo '=== Note: verification cannot prove in-app GPU acceleration, shortcut activation or GUI stability. ==='
 printf '\nSUMMARY PASS=%d WARN=%d FAIL=%d\n' "$PASS" "$WARN" "$FAIL"
