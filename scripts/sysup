@@ -121,6 +121,8 @@ if action != 'view':
                    'reason': '', 'started': when}
             pending[key] = row
             stages.append(row)
+        elif kind == 'apt_fetch_error' and key in pending:
+            pending[key].setdefault('fetch_errors', []).append(event.get('message', ''))
         elif kind in ('stage_ok', 'stage_failed', 'skipped'):
             if kind == 'skipped':
                 row = {'key': key, 'name': str(event.get('message', key)).replace(' already completed', ''),
@@ -223,6 +225,8 @@ for stage in summary.get('stages', []):
     print(f"  {name:<39} {c(f'{word:<15}', tone)} {stage.get('seconds', 0)} sn")
     if stage.get('outcome') == 'failed':
         print('    ' + c('↳ ' + str(stage.get('reason') or ('Exit code ' + str(stage.get('code'))))[:96], '31'))
+        for detail in stage.get('fetch_errors', []):
+            print('    ' + c('↳ ' + str(detail)[:180], '31'))
 if not summary.get('stages'):
     print('  Kaydedilmiş aşama bulunmuyor.')
 print(c('─' * 75, '90'))
@@ -408,7 +412,52 @@ network_ready() {
 }
 
 run_apt_update() {
-    root_cmd apt-get -o Acquire::Retries=2 -o APT::Update::Error-Mode=any update
+    root_cmd apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 \
+        -o Acquire::https::Timeout=30 -o APT::Update::Error-Mode=any update
+}
+
+# Report only validated public Debian archive filenames; never copy URLs,
+# credentials, raw server responses or terminal escapes to the readable summary.
+apt_fetch_diagnostics() {
+    python3 - "$1" <<'PY'
+import re
+import sys
+from urllib.parse import unquote, urlsplit
+
+seen = set()
+with open(sys.argv[1], encoding='utf-8', errors='replace') as stream:
+    for line in stream:
+        match = re.match(r'^E: Failed to fetch\s+(\S+)', line)
+        if not match:
+            continue
+        try:
+            name = unquote(urlsplit(match.group(1)).path.rsplit('/', 1)[-1])
+        except ValueError:
+            continue
+        if not re.fullmatch(r'[a-z0-9][a-z0-9+.-]*_[A-Za-z0-9.+:~\-]+_[a-z0-9-]+\.deb', name):
+            continue
+        if name not in seen:
+            print(name[:160])
+            seen.add(name)
+        if len(seen) == 8:
+            break
+PY
+}
+
+run_apt_download() {
+    local capture="$SNAP_DIR/apt-download.log" rc=0 detail
+    # Only the fetch phase is retried by APT; no dpkg operation is started.
+    # LC_ALL=C makes the narrow diagnostic parser independent of user locale.
+    root_cmd env LC_ALL=C apt-get -o DPkg::Lock::Timeout=30 \
+        -o Acquire::Retries=5 -o Acquire::http::Timeout=30 \
+        -o Acquire::https::Timeout=30 \
+        --no-remove --yes --download-only full-upgrade 2>&1 | tee "$capture" || rc=$?
+    if ((rc != 0)); then
+        while IFS= read -r detail; do
+            event apt_fetch_error "İndirilemedi: $detail" || true
+        done < <(apt_fetch_diagnostics "$capture")
+    fi
+    return "$rc"
 }
 
 run_apt_upgrade() {
@@ -417,9 +466,9 @@ run_apt_upgrade() {
             apt-get -o DPkg::Lock::Timeout=30 \
             -o Dpkg::Options::=--force-confdef \
             -o Dpkg::Options::=--force-confold \
-            --no-remove --yes full-upgrade </dev/null
+            --no-remove --yes --no-download full-upgrade </dev/null
     else
-        sudo apt-get -o DPkg::Lock::Timeout=30 --no-remove --yes full-upgrade
+        sudo apt-get -o DPkg::Lock::Timeout=30 --no-remove --yes --no-download full-upgrade
     fi
 }
 
@@ -461,7 +510,7 @@ run_stage() {
     local key="$1" label="$2" host="$3"; shift 3
     local rc=0 started=$SECONDS reportable=0
     STAGE="$key"
-    if ((RESUME)) && grep -Fqx -- "$key" "$STATE/completed.txt" 2>/dev/null; then
+    if ((RESUME)) && [[ "$key" != apt_download ]] && grep -Fqx -- "$key" "$STATE/completed.txt" 2>/dev/null; then
         info "[SKIP] $label: previously completed"
         event skipped "$label already completed"
         return 0
@@ -645,7 +694,19 @@ execute_run() {
     if apt_clean; then
         run_stage apt_metadata 'APT repository metadata' - run_apt_update
         if grep -Fqx apt_metadata "$STATE/completed.txt"; then
-            run_stage apt_upgrade 'APT package upgrades' - run_apt_upgrade
+            if ((RESUME)) && grep -Fqx apt_upgrade "$STATE/completed.txt"; then
+                run_stage apt_upgrade 'APT package upgrades' - run_apt_upgrade
+            else
+                # A previous download checkpoint is not proof the cache still
+                # contains the required archives. Recheck before each install.
+                local failures_before=$FAILED
+                run_stage apt_download 'APT package downloads' - run_apt_download
+                if ((FAILED == failures_before && !CANCEL_REQUESTED)); then
+                    run_stage apt_upgrade 'APT package upgrades' - run_apt_upgrade
+                else
+                    warn 'Skipping APT installation because download failed or cancellation was requested.'
+                fi
+            fi
         else
             warn 'Skipping APT upgrade because metadata refresh failed.'
         fi

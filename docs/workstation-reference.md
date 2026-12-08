@@ -587,9 +587,17 @@ transaction was interrupted, inspect `sysup doctor` and repair the package
 manager manually before resuming. Never delete dpkg lockfiles.
 
 A network preflight resolves each service's DNS name with a 15-second limit
-and bounded 5/15/30-second retries. APT installation is **never blindly
-repeated**; `apt-get update` uses standard safe fetch retries. Independent
-ecosystems continue even if another fails, with a nonzero overall result.
+and bounded 5/15/30-second retries. APT metadata and package downloads use
+`Acquire::Retries=5` and HTTP/HTTPS timeouts of 30 seconds per connection
+(not a whole-stage deadline). Package downloads run as a separate
+`--download-only` stage; only after it succeeds does `--no-download`
+installation run. A download failure prevents installation and reports up to
+eight validated Debian archive filenames in the summary when available;
+raw server errors remain in the protected logs. APT installation is **never
+blindly repeated**. Resume checks the download cache again if installation
+has not completed. No missing packages are silently ignored, no removals
+are allowed, and phased updates remain unchanged. Independent ecosystems
+continue even if another fails, with a nonzero overall result.
 Flatpak warnings that indicate unresolved remote references are not reported
 as clean success. Standard Ubuntu **phased updates remain phased**; the
 script does not override the distribution rollout policy.
