@@ -32,6 +32,11 @@ cat > "$WORK/bin/apt-get" <<'STUB'
 #!/usr/bin/env bash
 printf 'apt-get %s\n' "$*" >> "$MOCK_TRACE"
 if [[ "${MOCK_APT_SLEEP:-0}" == 1 && "$*" == *update* ]]; then sleep 2; fi
+if [[ "$*" == *--download-only* && "${MOCK_APT_DOWNLOAD_FAIL:-0}" == 1 ]]; then
+    echo 'E: Failed to fetch https://user:private@example.invalid/pool/libc6-dbg_2.44-1ubuntu2.2_amd64.deb Connection reset by peer'
+    echo 'E: Unable to fetch some archives'
+    exit 100
+fi
 STUB
 cat > "$WORK/bin/flatpak" <<'STUB'
 #!/usr/bin/env bash
@@ -102,6 +107,46 @@ assert data['status'] == 'completed', data
 assert data['counts']['failed'] == 0, data
 assert data['counts']['skipped'] >= 2, data
 assert any(x['key'] == 'flatpak' and x['outcome'] == 'success' for x in data['stages'])
+PY
+
+# Fetch failure blocks dpkg, but independent ecosystems continue. Only archive
+# names (not URLs or raw server responses) are persisted in the summary.
+: > "$MOCK_TRACE"
+export MOCK_APT_DOWNLOAD_FAIL=1
+if bash "$SYSUP" __execute interactive "$WORK/repo" "$(id -u)" 0 '' 'test-fetch-failed'; then
+    echo 'expected APT download failure' >&2; exit 1
+fi
+grep -q 'apt-get .*Acquire::Retries=5.*Acquire::http::Timeout=30.*Acquire::https::Timeout=30.*--download-only' "$MOCK_TRACE"
+if grep -q -- '--no-download' "$MOCK_TRACE"; then
+    echo 'installation ran after fetch failure' >&2; exit 1
+fi
+grep -q '^snap$' "$MOCK_TRACE"
+python3 - "$HOME/.local/state/kubuntu-config/summary.json" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1], encoding='utf-8'))
+assert data['status'] == 'failed', data
+row = next(row for row in data['stages'] if row['key'] == 'apt_download')
+assert row['outcome'] == 'failed' and row['code'] == 100, row
+assert row['fetch_errors'] == ['İndirilemedi: libc6-dbg_2.44-1ubuntu2.2_amd64.deb'], row
+assert all(row['key'] != 'apt_upgrade' for row in data['stages'])
+assert 'example.invalid' not in json.dumps(data)
+assert 'user:private' not in json.dumps(data)
+PY
+bash "$SYSUP" summary > "$WORK/fetch-summary.out"
+grep -q 'libc6-dbg_2.44-1ubuntu2.2_amd64.deb' "$WORK/fetch-summary.out"
+
+# A resume rechecks the download cache before a single installation attempt.
+# Simulate a stale successful fetch checkpoint to exercise the safety rule.
+printf '%s\n' apt_download >> "$HOME/.local/state/kubuntu-config/completed.txt"
+export MOCK_APT_DOWNLOAD_FAIL=0
+: > "$MOCK_TRACE"
+bash "$SYSUP" __execute interactive "$WORK/repo" "$(id -u)" 1 '' 'test-fetch-resumed'
+[[ "$(grep -c -- '--download-only' "$MOCK_TRACE")" == 1 ]]
+[[ "$(grep -c -- '--no-download' "$MOCK_TRACE")" == 1 ]]
+python3 - "$MOCK_TRACE" <<'PY'
+import sys
+trace = open(sys.argv[1], encoding='utf-8').read()
+assert trace.index('--download-only') < trace.index('--no-download')
 PY
 
 # Cancellation signal is deferred until the running APT metadata command ends.

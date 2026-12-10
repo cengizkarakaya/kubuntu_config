@@ -150,3 +150,32 @@ grep -q 'yazi pkg install' "$MOCK_LOG"
 grep -Fq 'YAZI_BAT_PREVIEW_CMD=batcat' "$ROOT/scripts/yazi-rg"
 grep -Fq '"$YAZI_BAT_PREVIEW_CMD" --color=always' "$ROOT/scripts/yazi-rg"
 echo '[PASS] The authorized Yazi plugin installer uses the pinned Arch manifest and verifies 10 plugins + Nord flavor'
+
+# The mail desktop setup is idempotent and never edits private profiles.
+[[ -f "$MOCK_FLAT_STATE/eu.betterbird.Betterbird" ]]
+export XDG_CONFIG_HOME="$HOME/custom-config"
+cat > "$work/mock-bin/xdg-mime" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$MOCK_LOG"
+EOF
+printf '#!/usr/bin/env bash\nexit 0\n' > "$work/mock-bin/kwriteconfig6"
+chmod +x "$work/mock-bin/xdg-mime" "$work/mock-bin/kwriteconfig6"
+: > "$MOCK_LOG"
+bash "$ROOT/scripts/setup-defaults.sh"
+grep -Fxq 'default eu.betterbird.Betterbird.desktop x-scheme-handler/mailto' "$MOCK_LOG"
+grep -Fxq 'default eu.betterbird.Betterbird.desktop message/rfc822' "$MOCK_LOG"
+autostart="$XDG_CONFIG_HOME/autostart/betterbird.desktop"
+grep -Fxq 'Exec=/usr/bin/flatpak run eu.betterbird.Betterbird' "$autostart"
+cp "$autostart" "$work/original-autostart"
+bash "$ROOT/scripts/setup-defaults.sh"
+cmp "$autostart" "$work/original-autostart"
+printf 'Hidden=true\n' > "$autostart"
+printf 'legacy\n' > "$XDG_CONFIG_HOME/autostart/thunderbird.desktop"
+bash "$ROOT/scripts/setup-defaults.sh"
+grep -Fxq 'Hidden=true' "$autostart"
+grep -Fxq legacy "$XDG_CONFIG_HOME/autostart/thunderbird.desktop"
+rm "$MOCK_FLAT_STATE/eu.betterbird.Betterbird"
+: > "$MOCK_LOG"
+bash "$ROOT/scripts/setup-defaults.sh"
+if grep -Fq eu.betterbird.Betterbird "$MOCK_LOG"; then exit 1; fi
+echo '[PASS] Betterbird defaults, autostart and preservation of customized entries'

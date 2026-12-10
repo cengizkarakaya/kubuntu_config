@@ -4,7 +4,7 @@
 name: kubuntu-netalertx
 services:
   netalertx:
-    # Official multi-platform index for stable 26.10.28; review version/digest together.
+    # Official multi-platform index for stable 26.11.1; review version/digest together.
     image: ghcr.io/netalertx/netalertx:26.11.1@sha256:8d72d553b7995fee7f8685ad138c49f7aa743480fd4a420fbb127950ba3d230d
     container_name: kubuntu-netalertx
     network_mode: host

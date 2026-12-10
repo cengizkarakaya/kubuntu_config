@@ -57,6 +57,15 @@ class PolicyTests(unittest.TestCase):
         for pkg in ("qalc", "cantor-backend-qalculate"):
             self.assertIn(f"apt: missing required {pkg}", CHECK.violations(self.root))
 
+    def test_betterbird_channels(self):
+        self.append("packages/apt.txt", "thunderbird")
+        self.assertIn("apt: forbidden thunderbird", CHECK.violations(self.root))
+        manifest = self.root / "packages/flatpak.tsv"
+        app = "eu.betterbird.Betterbird"
+        manifest.write_text("\n".join(line for line in manifest.read_text().splitlines()
+                                      if line.split("\t", 1)[0] != app))
+        self.assertIn(f"flatpak: missing required {app}", CHECK.violations(self.root))
+
     def test_optional_tools_not_bootstrap(self):
         self.append("bootstrap.sh", "bash scripts/backup-personal.sh")
         self.assertIn("bootstrap: forbidden backup-personal.sh", CHECK.violations(self.root))

@@ -72,7 +72,6 @@ gimp
 kicad
 blender
 kdenlive
-thunderbird
 libreoffice
 vlc
 calibre
