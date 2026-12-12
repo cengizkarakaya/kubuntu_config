@@ -8,10 +8,12 @@ if ((EUID == 0)); then
 fi
 
 SYSUP="${TEST_SYSUP:-$(cd -- "$(dirname -- "$0")/.." && pwd)/scripts/sysup}"
+REPORT="$(dirname -- "$SYSUP")/sysup-report.py"
 WORK="$(mktemp -d)"
 trap 'rm -rf -- "$WORK"' EXIT
 mkdir -p "$WORK/bin" "$WORK/home/.local/state/kubuntu-config" "$WORK/repo/scripts"
 touch "$WORK/repo/bootstrap.sh" "$WORK/home/.local/state/kubuntu-config/bootstrap.lock"
+cp -- "$REPORT" "$WORK/repo/scripts/sysup-report.py"
 for name in helix bottom herdr codex; do
   printf '#!/usr/bin/env bash\nprintf "install-%%s\\n" "%s" >> "$MOCK_TRACE"\n' "$name" > "$WORK/repo/scripts/install-$name.sh"
 done
@@ -38,10 +40,50 @@ if [[ "$*" == *--download-only* && "${MOCK_APT_DOWNLOAD_FAIL:-0}" == 1 ]]; then
     exit 100
 fi
 STUB
+cat > "$WORK/bin/dpkg-query" <<'STUB'
+#!/usr/bin/env bash
+printf 'ii \tfixture-apt\t1\n'
+STUB
 cat > "$WORK/bin/flatpak" <<'STUB'
 #!/usr/bin/env bash
+set -eu
+if [[ "$1" == list ]]; then
+    case "$*" in
+        'list --user --app --columns=ref:full,version:full,active:full') kind=app ;;
+        'list --user --runtime --all --columns=ref:full,version:full,active:full') kind=runtime ;;
+        # Realistic output for the old query; the old parser drops both refs.
+        'list --user --columns=ref:full,version:full,active:full') kind=both ;;
+        *) exit 43 ;;
+    esac
+    case "${MOCK_FLATPAK_INVENTORY:-normal}" in
+        failed) exit 44 ;;
+        malformed) printf 'not a Flatpak row\n'; exit 0 ;;
+        empty) exit 0 ;;
+    esac
+    if [[ "$kind" == app || "$kind" == both ]]; then
+        printf 'org.example.Same/x86_64/stable\t1.0\t111111111111\n'
+        if [[ -f "$MOCK_TRACE.flatpak-updated" ]]; then
+            printf 'org.example.App/x86_64/stable\t26.3.0\tbbbbbbbbbbbb\n'
+            printf 'org.example.Added/x86_64/stable\t2\t222222222222\n'
+        else
+            printf 'org.example.App/x86_64/stable\t26.3.0\taaaaaaaaaaaa\n'
+            printf 'org.example.Removed/x86_64/stable\t2\t222222222222\n'
+        fi
+    fi
+    if [[ "$kind" == runtime || "$kind" == both ]]; then
+        printf 'org.example.Same/x86_64/stable\t\t333333333333\n'
+        if [[ -f "$MOCK_TRACE.flatpak-updated" ]]; then
+            printf 'org.example.Platform.GL.nvidia/x86_64/1.4\t\tdddddddddddd\n'
+        else
+            printf 'org.example.Platform.GL.nvidia/x86_64/1.4\t\tcccccccccccc\n'
+        fi
+    fi
+    exit 0
+fi
+[[ "$1" == update ]] || exit 43
 echo flatpak >> "$MOCK_TRACE"
 if [[ "${MOCK_FLATPAK_FAIL:-0}" == 1 ]]; then exit 42; fi
+touch "$MOCK_TRACE.flatpak-updated"
 STUB
 cat > "$WORK/bin/snap" <<'STUB'
 #!/usr/bin/env bash
@@ -107,6 +149,41 @@ assert data['status'] == 'completed', data
 assert data['counts']['failed'] == 0, data
 assert data['counts']['skipped'] >= 2, data
 assert any(x['key'] == 'flatpak' and x['outcome'] == 'success' for x in data['stages'])
+row = data['updates']['flatpak']
+assert row['status'] == 'ok' and row['checked'] == 5, row
+actual = {change['name']: change['kind'] for change in row['changes']}
+assert actual == {
+    'app/org.example.App/x86_64/stable': 'updated',
+    'app/org.example.Added/x86_64/stable': 'installed',
+    'app/org.example.Removed/x86_64/stable': 'removed',
+    'runtime/org.example.Platform.GL.nvidia/x86_64/1.4': 'updated',
+}, row
+for change in row['changes']:
+    if change['kind'] == 'updated':
+        assert '[rev ' in change['before'] and '[rev ' in change['after'], change
+PY
+
+# Empty output is a verified empty inventory; malformed output and CLI
+# failures must not look like zero changes.
+for scenario in empty malformed failed; do
+    MOCK_FLATPAK_INVENTORY="$scenario" python3 "$REPORT" capture flatpak \
+        >"$WORK/flatpak-$scenario.json"
+done
+for scenario in malformed failed; do
+    python3 "$REPORT" compare flatpak "$WORK/flatpak-empty.json" \
+        "$WORK/flatpak-$scenario.json" >"$WORK/flatpak-$scenario-compare.json"
+done
+python3 - "$WORK" <<'PY'
+import json
+import pathlib
+import sys
+
+work = pathlib.Path(sys.argv[1])
+assert json.loads((work / 'flatpak-empty.json').read_text()) == {'status': 'ok', 'items': {}}
+for scenario in ('malformed', 'failed'):
+    for suffix, field in (('', 'items'), ('-compare', 'changes')):
+        row = json.loads((work / f'flatpak-{scenario}{suffix}.json').read_text())
+        assert row['status'] == 'unavailable' and not row[field] and row['error'], row
 PY
 
 # Fetch failure blocks dpkg, but independent ecosystems continue. Only archive
@@ -236,4 +313,4 @@ for counts in ((0, 0, 0), (6, 0, 0), (6, 2, 1)):
         assert expected in colored, repr(colored)
 PY
 
-echo '[PASS] sysup error isolation, resume, cancellation and readable final summaries (mocked)'
+echo '[PASS] sysup Flatpak counts, error isolation, resume, cancellation and readable final summaries (mocked)'
