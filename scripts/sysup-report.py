@@ -3,6 +3,7 @@
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -24,6 +25,32 @@ def record(version='', revision=''):
     return {'version': version.strip(), 'revision': revision.strip()}
 
 
+def flatpak_inventory():
+    items = {}
+    # flatpak list prints ID/ARCH/BRANCH without the app/runtime kind.
+    # Query the kinds separately and include hidden runtime extensions.
+    for kind, flags in (('app', ('--app',)), ('runtime', ('--runtime', '--all'))):
+        output = run('flatpak', 'list', '--user', *flags,
+                     '--columns=ref:full,version:full,active:full')
+        for line in output.splitlines():
+            if not line.strip():
+                continue
+            columns = line.split('\t')
+            if len(columns) != 3:
+                raise RuntimeError('unexpected Flatpak inventory columns')
+            ref, version, revision = columns
+            # Preserve an empty version field; extensions often omit it.
+            # Flatpak can abbreviate the deployed commit even with :full.
+            if (not re.fullmatch(r'[^/\s]+/[^/\s]+/[^/\s]+', ref)
+                    or not re.fullmatch(r'[0-9a-f]{12,64}', revision)):
+                raise RuntimeError('invalid Flatpak inventory reference or revision')
+            key = f'{kind}/{ref}'
+            if key in items:
+                raise RuntimeError('duplicate Flatpak inventory reference')
+            items[key] = record(version, revision)
+    return items
+
+
 def inventory(stage):
     items = {}
     if stage == 'apt_upgrade':
@@ -32,14 +59,7 @@ def inventory(stage):
             if len(fields) == 3 and len(fields[0]) > 1 and fields[0][1] == 'i':
                 items[fields[1]] = record(fields[2])
     elif stage == 'flatpak':
-        # `active` is the installed commit, so same-version rebuilds count too.
-        output = run('flatpak', 'list', '--user', '--columns=ref:full,version:full,active:full')
-        for line in output.splitlines():
-            columns = line.split('\t')
-            if len(columns) < 3:
-                columns = line.split(None, 2)
-            if len(columns) >= 3 and columns[0].startswith(('app/', 'runtime/')):
-                items[columns[0]] = record(columns[1], columns[2])
+        return flatpak_inventory()
     elif stage == 'snap':
         for line in run('snap', 'list').splitlines()[1:]:
             fields = line.split()
