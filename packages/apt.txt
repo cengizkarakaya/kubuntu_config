@@ -73,6 +73,7 @@ kicad
 blender
 kdenlive
 libreoffice
+xournalpp
 vlc
 calibre
 strawberry
