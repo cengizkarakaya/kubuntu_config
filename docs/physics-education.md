@@ -1,0 +1,43 @@
+# Physics education tools (opt-in)
+
+This profile is separate from bootstrap, the signed science APT profile and
+`sysup`. It does not change GeoGebra or install a system package. Run as your
+regular desktop user on Kubuntu:
+
+```bash
+cd ~/kubuntu_config
+python3 scripts/install-physics-education.py --plan
+python3 scripts/install-physics-education.py --install
+```
+
+## PhET
+
+PhET does not offer its full desktop app for Linux. Its
+[official offline instructions](https://phet.colorado.edu/en/offline-access)
+support individual HTML5 simulations. This profile installs Turkish standalone
+copies of Pendulum Lab, Wave Interference and Circuit Construction Kit: DC.
+Open **PhET Fizik Laboratuvarı** from the application menu, or open
+`~/.local/share/kubuntu-config/physics-education/phet/index.html` in your browser
+(custom `XDG_DATA_HOME` is respected). No local web server is needed.
+Use `--phet-only` if you do not want the Tracker downloads.
+
+## Tracker
+
+The [upstream downloads](https://opensourcephysics.github.io/tracker-website/)
+currently pair the Linux x86-64 **6.2.0** base installer with a **6.3.5** upgrade.
+The script downloads both (about 137 MiB total) and prints the two exact
+commands; it **does not execute the installers**. Run the first one as your
+desktop user and choose a writable per-user destination, for example
+`~/.local/opt/tracker`, not `/opt/tracker`. After the base installation
+succeeds, run the second command and point it at the same installation.
+Do not run either as root. Check **Help → About** and open a short MP4 to
+verify the version and video engine on your own desktop. This is an
+[upstream standalone installation](https://opensourcephysics.github.io/tracker-website/installers/installer_help.html),
+not an APT/Flatpak package.
+
+The script uses fixed official URLs and SHA-256 pins measured from the
+official HTTPS downloads reviewed on 13 December 2026; these are not signed
+publisher checksums. It refuses to publish a download if the bytes do not
+match and never overwrites a different existing file. To refresh either
+tool, review the new upstream version and digest before changing the pins.
+No binary or simulation HTML is stored in Git.
