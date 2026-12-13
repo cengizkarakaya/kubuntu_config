@@ -102,7 +102,7 @@ def install_phet(data_home, base):
         url = f'https://phet.colorado.edu/sims/html/{slug}/{version}/{name}'
         if (not target.exists() and not previous.is_symlink()
                 and previous.is_file() and sha256(previous) == digest):
-            install_file(target, digest, lambda temp: shutil.copyfile(previous, temp), 0o600)
+            install_file(target, digest, lambda temp, source=previous: shutil.copyfile(source, temp), 0o600)
         else:
             download(url, target, digest)
         links.append(f'<li><a href="{name}">{html.escape(title)}</a></li>')
@@ -113,6 +113,15 @@ def install_phet(data_home, base):
     launcher = data_home / 'applications' / 'kubuntu-config-phet-physics.desktop'
     update_phet_launcher(launcher, index, old_folder / 'index.html')
     print(f'[OK] PhET: {index}')
+
+
+def install_tracker_online_launcher(data_home):
+    launcher = data_home / 'applications' / 'kubuntu-config-tracker-online.desktop'
+    write_text(launcher, '[Desktop Entry]\nType=Application\nName=Tracker Online\n'
+               'Comment=Video analysis for physics in your browser\n'
+               'Exec=xdg-open https://opensourcephysics.github.io/tracker-online/index.html\n'
+               'Icon=applications-science\nTerminal=false\nCategories=Education;Physics;\n')
+    print('[OK] Tracker Online application launcher')
 
 
 def prepare_tracker(base):
@@ -132,15 +141,17 @@ def main():
     modes.add_argument('--plan', action='store_true', help='show the plan without modifying files')
     modes.add_argument('--install', action='store_true', help='install PhET and prepare Tracker')
     modes.add_argument('--phet-only', action='store_true', help='install only the PhET simulations')
+    modes.add_argument('--launchers', action='store_true', help='set up PhET and Tracker Online launchers')
     args = parser.parse_args()
     data_home = Path(os.environ.get('XDG_DATA_HOME') or Path.home() / '.local/share')
     if not data_home.is_absolute():
         parser.exit(2, '[FAIL] XDG_DATA_HOME must be absolute\n')
     base = data_home / 'kubuntu-config' / 'physics-education'
-    if not (args.install or args.phet_only):
+    if not (args.install or args.phet_only or args.launchers):
         print(f'[PLAN] PhET: {Path.home() / "PhET"}')
         for _, version, title, _ in PHET:
             print(f'  {title}: {version}')
+        print("[PLAN] Tracker Online: browser launcher available via --launchers")
         print(f'[PLAN] Tracker 6.2.0 and 6.3.5 upgrade: {base / "tracker-installers"}')
         print('[PLAN] No files modified; the vendor installers are never executed by this script.')
         return
@@ -150,6 +161,8 @@ def main():
         parser.exit(2, '[FAIL] Tracker installer requires Linux x86-64; use --phet-only for PhET\n')
     try:
         install_phet(data_home, base)
+        if args.launchers:
+            install_tracker_online_launcher(data_home)
         if args.install:
             prepare_tracker(base)
     except (OSError, RuntimeError, subprocess.CalledProcessError) as error:
