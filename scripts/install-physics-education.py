@@ -4,10 +4,13 @@ import argparse
 import hashlib
 import html
 import os
+import re
 import shlex
 import shutil
+import stat
 import subprocess
 import tempfile
+from datetime import datetime
 from pathlib import Path
 
 PHET = (
@@ -124,6 +127,74 @@ def install_tracker_online_launcher(data_home):
     print('[OK] Tracker Online application launcher')
 
 
+PHYSICS_DESKTOP_IDS = (
+    'kubuntu-config-phet-physics.desktop',
+    'kubuntu-config-tracker-online.desktop',
+)
+
+
+def patch_physics_menu(original):
+    # Match only the observed KMenuEdit block, preserving surrounding XML byte for byte.
+    pattern = re.compile(r'(?ms)^ <Menu>\n  <Name>Physics</Name>\n.*?^ </Menu>$')
+    matches = list(pattern.finditer(original))
+    if len(matches) != 1:
+        raise RuntimeError('Expected the existing Physics menu in KMenuEdit. No menu changes.')
+    match = matches[0]
+    group = match[0]
+    if re.search(r'</?Menu(?:\s|>)', group.split('\n', 1)[1].rsplit('\n', 1)[0]):
+        raise RuntimeError('Physics contains nested menus. No menu changes.')
+    for name in ('Include', 'Layout'):
+        opening, closing = f'  <{name}>\n', f'  </{name}>'
+        if group.count(opening) != 1 or group.count(closing) != 1:
+            raise RuntimeError(f'Expected a unique {name} in Physics. No menu changes.')
+        prefix, suffix = group.split(closing, 1)
+        section = prefix.split(opening, 1)[1]
+        for entry in PHYSICS_DESKTOP_IDS:
+            line = f'<Filename>{entry}</Filename>'
+            if line not in section:
+                prefix += f'   {line}\n'
+        group = prefix + closing + suffix
+    return original[:match.start()] + group + original[match.end():]
+
+
+def integrate_physics_menu(data_home, plan):
+    home = Path.home()
+    config = Path(os.environ.get('XDG_CONFIG_HOME') or home / '.config')
+    state = Path(os.environ.get('XDG_STATE_HOME') or home / '.local/state')
+    if not config.is_absolute() or not state.is_absolute():
+        raise RuntimeError('XDG config and state paths must be absolute')
+    menu = config / 'menus' / 'applications-kmenuedit.menu'
+    if menu.is_symlink() or not menu.is_file():
+        raise RuntimeError(f'Existing KMenuEdit menu not found: {menu}')
+    for entry in PHYSICS_DESKTOP_IDS:
+        path = data_home / 'applications' / entry
+        if path.is_symlink() or not path.is_file():
+            raise RuntimeError(f'Launcher missing: {entry}; run --launchers first.')
+    raw = menu.read_bytes()
+    updated = patch_physics_menu(raw.decode('utf-8')).encode('utf-8')
+    if raw == updated:
+        print('[OK] The two launchers are already in Physics.')
+        return
+    if plan:
+        print('[PLAN] Add only PhET and Tracker Online to existing Physics Include and Layout.')
+        return
+    stamp = datetime.now().strftime('%Y%m%d-%H%M%S-%f')
+    backup = state / 'kubuntu-config' / f'physics-menu-before-{stamp}' / menu.name
+    backup.parent.mkdir(parents=True, exist_ok=False)
+    with backup.open('xb') as out:
+        out.write(raw)
+    backup.chmod(0o600)
+    with tempfile.TemporaryDirectory(prefix='.physics-', dir=menu.parent) as staging:
+        target = Path(staging) / menu.name
+        target.write_bytes(updated)
+        target.chmod(stat.S_IMODE(menu.stat().st_mode))
+        if menu.is_symlink() or menu.read_bytes() != raw:
+            raise RuntimeError('KMenuEdit changed while preparing the edit; no menu changes.')
+        target.replace(menu)
+    print(f'[BACKUP] {backup}')
+    print('[OK] PhET and Tracker Online added to the existing Physics menu.')
+
+
 def prepare_tracker(base):
     folder = base / 'tracker-installers'
     for name, prefix, digest in TRACKER:
@@ -142,11 +213,21 @@ def main():
     modes.add_argument('--install', action='store_true', help='install PhET and prepare Tracker')
     modes.add_argument('--phet-only', action='store_true', help='install only the PhET simulations')
     modes.add_argument('--launchers', action='store_true', help='set up PhET and Tracker Online launchers')
+    modes.add_argument('--physics-menu', action='store_true', help='add both launchers to existing Physics')
+    modes.add_argument('--physics-menu-plan', action='store_true', help='check the Physics menu without writing')
     args = parser.parse_args()
     data_home = Path(os.environ.get('XDG_DATA_HOME') or Path.home() / '.local/share')
     if not data_home.is_absolute():
         parser.exit(2, '[FAIL] XDG_DATA_HOME must be absolute\n')
     base = data_home / 'kubuntu-config' / 'physics-education'
+    if args.physics_menu or args.physics_menu_plan:
+        if os.geteuid() == 0:
+            parser.exit(2, '[FAIL] Run as your normal desktop user, not with sudo\n')
+        try:
+            integrate_physics_menu(data_home, args.physics_menu_plan)
+        except (OSError, RuntimeError, ValueError) as error:
+            parser.exit(1, f'[FAIL] {error}\n')
+        return
     if not (args.install or args.phet_only or args.launchers):
         print(f'[PLAN] PhET: {Path.home() / "PhET"}')
         for _, version, title, _ in PHET:
