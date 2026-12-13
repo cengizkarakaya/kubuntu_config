@@ -17,8 +17,11 @@ PhET does not offer its full desktop app for Linux. Its
 support individual HTML5 simulations. This profile installs Turkish standalone
 copies of Pendulum Lab, Wave Interference and Circuit Construction Kit: DC.
 Open **PhET Fizik Laboratuvarı** from the application menu, or open
-`~/.local/share/kubuntu-config/physics-education/phet/index.html` in your browser
-(custom `XDG_DATA_HOME` is respected). No local web server is needed.
+`~/PhET/index.html` in your browser. The visible home directory allows
+[Firefox Snap to read the files](https://documentation.ubuntu.com/security/security-features/privilege-restriction/snap-confinement/)
+without weakening confinement. No local web server is needed.
+If you installed the previous profile, rerun `--phet-only` to reuse verified
+local files and refresh the KDE launcher. The previous files remain untouched.
 Use `--phet-only` if you do not want the Tracker downloads.
 
 ## Tracker
