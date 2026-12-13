@@ -46,6 +46,8 @@ and skips the full-workstation audit.
 
 The authoritative manifests are [APT](packages/apt.txt),
 [Flatpak](packages/flatpak.tsv) and optional [science APT](packages/science-apt.txt).
+For offline PhET and the upstream Tracker installers, see the optional
+[physics education profile](docs/physics-education.md).
 Native KWin, BreezeDark KDE colors, pinned Arch-compatible Yazi plugins and remaining Nord appearance assets are preserved.
 Official stable releases are verified where available; no unauthorized optional
 plugins or automatic tiling scripts. Details: [workstation reference](docs/workstation-reference.md#what-is-installed).
