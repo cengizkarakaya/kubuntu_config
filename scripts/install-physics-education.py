@@ -1,14 +1,13 @@
-#!/usr/bin/env python3
 """Opt-in, user-local physics education tools. Never execute vendor installers."""
 
 import argparse
 import hashlib
 import html
 import os
-from pathlib import Path
 import shlex
 import subprocess
 import tempfile
+from pathlib import Path
 
 
 PHET = (
