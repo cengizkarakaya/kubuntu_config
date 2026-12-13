@@ -36,8 +36,18 @@ python3 scripts/install-physics-education.py --launchers
 This creates a user-local shortcut to [Tracker Online](https://opensourcephysics.github.io/tracker-online/index.html)
 in the default browser. The first visit needs internet; after the browser has
 cached the app, local videos can work offline. The PhET entry opens local files.
-No existing KDE menu layout is edited. If search does not pick up a new entry,
-run `kbuildsycoca6 --noincremental` as your normal desktop user.
+To place both entries in an existing top-level **Physics** submenu created by
+KMenuEdit, close KMenuEdit and run the explicit menu-only step:
+
+```bash
+python3 scripts/install-physics-education.py --physics-menu-plan &&
+python3 scripts/install-physics-education.py --physics-menu &&
+kbuildsycoca6 --noincremental
+```
+
+The installer changes only Physics, backs up the existing menu privately,
+and refuses unfamiliar layouts. It neither creates a new Physics category
+nor changes the rest of the menu. `--launchers` alone leaves the layout untouched.
 
 ## Tracker desktop (optional)
 
