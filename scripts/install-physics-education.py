@@ -9,7 +9,6 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-
 PHET = (
     ('pendulum-lab', '1.0.37', 'Sarkaç Laboratuvarı',
      '965d93f72c29342dceb571aea147924c89172ec7722073e10fd1593c08c273d6'),
