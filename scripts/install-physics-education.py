@@ -4,7 +4,6 @@ import argparse
 import hashlib
 import html
 import os
-import re
 import shlex
 import shutil
 import stat
@@ -12,6 +11,7 @@ import subprocess
 import tempfile
 from datetime import datetime
 from pathlib import Path
+from xml.parsers import expat
 
 PHET = (
     ('pendulum-lab', '1.0.37', 'Sarkaç Laboratuvarı',
@@ -133,28 +133,97 @@ PHYSICS_DESKTOP_IDS = (
 )
 
 
-def patch_physics_menu(original):
-    # Match only the observed KMenuEdit block, preserving surrounding XML byte for byte.
-    pattern = re.compile(r'(?ms)^ <Menu>\n  <Name>Physics</Name>\n.*?^ </Menu>$')
-    matches = list(pattern.finditer(original))
-    if len(matches) != 1:
-        raise RuntimeError('Expected the existing Physics menu in KMenuEdit. No menu changes.')
-    match = matches[0]
-    group = match[0]
-    if re.search(r'</?Menu(?:\s|>)', group.split('\n', 1)[1].rsplit('\n', 1)[0]):
-        raise RuntimeError('Physics contains nested menus. No menu changes.')
-    for name in ('Include', 'Layout'):
-        opening, closing = f'  <{name}>\n', f'  </{name}>'
-        if group.count(opening) != 1 or group.count(closing) != 1:
-            raise RuntimeError(f'Expected a unique {name} in Physics. No menu changes.')
-        prefix, suffix = group.split(closing, 1)
-        section = prefix.split(opening, 1)[1]
-        for entry in PHYSICS_DESKTOP_IDS:
-            line = f'<Filename>{entry}</Filename>'
-            if line not in section:
-                prefix += f'   {line}\n'
-        group = prefix + closing + suffix
-    return original[:match.start()] + group + original[match.end():]
+def physics_sections(raw):
+    """Find direct Include and Layout closing-tag offsets without reserializing XML."""
+    parser = expat.ParserCreate()
+    stack = []
+    groups = []
+    current = None
+    section = None
+    value = []
+
+    def start(name, _attributes):
+        nonlocal current, section, value
+        stack.append(name)
+        if stack == ['Menu', 'Menu']:
+            current = {'names': [], 'sections': []}
+        elif current is not None and len(stack) == 3:
+            if name in ('Include', 'Layout'):
+                section = {'name': name, 'entries': set(), 'offset': None}
+            elif name == 'Name':
+                value = []
+        elif section is not None and len(stack) == 4 and name == 'Filename':
+            value = []
+
+    def characters(text):
+        if current is not None and (
+                (len(stack) == 3 and stack[-1] == 'Name')
+                or (section is not None and len(stack) == 4 and stack[-1] == 'Filename')):
+            value.append(text)
+
+    def end(name):
+        nonlocal current, section
+        if current is not None:
+            if len(stack) == 4 and section is not None and name == 'Filename':
+                section['entries'].add(''.join(value).strip())
+            elif len(stack) == 3 and name == 'Name':
+                current['names'].append(''.join(value).strip())
+            elif len(stack) == 3 and section is not None and name == section['name']:
+                section['offset'] = parser.CurrentByteIndex
+                current['sections'].append(section)
+                section = None
+            elif stack == ['Menu', 'Menu']:
+                groups.append(current)
+                current = None
+        stack.pop()
+
+    def reject_entity(*_args):
+        raise RuntimeError('Unsupported XML entity in menu. No menu changes.')
+
+    parser.StartElementHandler = start
+    parser.EndElementHandler = end
+    parser.CharacterDataHandler = characters
+    parser.EntityDeclHandler = reject_entity
+    parser.ExternalEntityRefHandler = lambda *_args: 0
+    try:
+        parser.Parse(raw, True)
+    except expat.ExpatError as error:
+        raise RuntimeError('Invalid KMenuEdit XML. No menu changes.') from error
+    matching = [group for group in groups if 'Physics' in group['names']]
+    if len(matching) != 1 or matching[0]['names'] != ['Physics']:
+        raise RuntimeError('Expected one top-level Physics menu. No menu changes.')
+    sections = matching[0]['sections']
+    if sorted(item['name'] for item in sections) != ['Include', 'Layout']:
+        raise RuntimeError('Expected one direct Include and Layout in Physics. No menu changes.')
+    return sections
+
+
+def patch_physics_menu(raw):
+    insertions = []
+    newline = b'\r\n' if b'\r\n' in raw else b'\n'
+    for section in physics_sections(raw):
+        missing = [item for item in PHYSICS_DESKTOP_IDS if item not in section['entries']]
+        if not missing:
+            continue
+        offset = section['offset']
+        closing = f'</{section["name"]}'.encode()
+        if not raw.startswith(closing, offset):
+            raise RuntimeError('Unsupported empty menu section. No menu changes.')
+        line = raw.rfind(b'\n', 0, offset) + 1
+        indent = raw[line:offset]
+        tags = [f'<Filename>{item}</Filename>'.encode() for item in missing]
+        if indent.strip():
+            insertions.append((offset, b''.join(tags)))
+        else:
+            insertions.append((line, b''.join(indent + b' ' + tag + newline for tag in tags)))
+    updated = raw
+    for offset, addition in sorted(insertions, reverse=True):
+        updated = updated[:offset] + addition + updated[offset:]
+    if insertions:
+        sections = physics_sections(updated)
+        if any(not set(PHYSICS_DESKTOP_IDS).issubset(section['entries']) for section in sections):
+            raise RuntimeError('Could not verify launcher placement. No menu changes.')
+    return updated
 
 
 def integrate_physics_menu(data_home, plan):
@@ -171,7 +240,7 @@ def integrate_physics_menu(data_home, plan):
         if path.is_symlink() or not path.is_file():
             raise RuntimeError(f'Launcher missing: {entry}; run --launchers first.')
     raw = menu.read_bytes()
-    updated = patch_physics_menu(raw.decode('utf-8')).encode('utf-8')
+    updated = patch_physics_menu(raw)
     if raw == updated:
         print('[OK] The two launchers are already in Physics.')
         return
