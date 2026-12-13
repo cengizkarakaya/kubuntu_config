@@ -20,11 +20,26 @@ Open **PhET Fizik Laboratuvarı** from the application menu, or open
 `~/PhET/index.html` in your browser. The visible home directory allows
 [Firefox Snap to read the files](https://documentation.ubuntu.com/security/security-features/privilege-restriction/snap-confinement/)
 without weakening confinement. No local web server is needed.
-If you installed the previous profile, rerun `--phet-only` to reuse verified
+If you installed the previous profile, rerun `--phet-only` or `--launchers` to reuse verified
 local files and refresh the KDE launcher. The previous files remain untouched.
 Use `--phet-only` if you do not want the Tracker downloads.
 
-## Tracker
+## Tracker Online (KDE shortcut)
+
+To add **PhET Fizik Laboratuvarı** and **Tracker Online** to the KDE application
+menu without downloading the Tracker desktop installers, run:
+
+```bash
+python3 scripts/install-physics-education.py --launchers
+```
+
+This creates a user-local shortcut to [Tracker Online](https://opensourcephysics.github.io/tracker-online/index.html)
+in the default browser. The first visit needs internet; after the browser has
+cached the app, local videos can work offline. The PhET entry opens local files.
+No existing KDE menu layout is edited. If search does not pick up a new entry,
+run `kbuildsycoca6 --noincremental` as your normal desktop user.
+
+## Tracker desktop (optional)
 
 The [upstream downloads](https://opensourcephysics.github.io/tracker-website/)
 currently pair the Linux x86-64 **6.2.0** base installer with a **6.3.5** upgrade.
