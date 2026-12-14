@@ -1,11 +1,22 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
+update_only=false
+if [[ "${1:-}" == --update-only ]]; then
+    update_only=true
+    shift
+fi
+(($# == 0)) || { echo '[FAIL] Unexpected Codex installer argument' >&2; exit 2; }
+
 export PATH="$HOME/.local/bin:$PATH"
 
 codex_home="${CODEX_HOME:-$HOME/.codex}"
 existing="$(command -v codex || true)"
 install_codex=true
+if [[ "$update_only" == true && -z "$existing" ]]; then
+    echo '[SKIP] Codex is not installed'
+    exit 0
+fi
 
 if [[ -n "$existing" ]]; then
     echo "[INFO] Existing Codex: $(codex --version)"
@@ -20,6 +31,10 @@ if [[ -n "$existing" ]]; then
             install_codex=false
             ;;
     esac
+fi
+
+if [[ "$update_only" == true && "$install_codex" == false ]]; then
+    exit 0
 fi
 
 # Back up existing configuration outside Git.
@@ -52,6 +67,11 @@ fi
 
 command -v codex >/dev/null
 codex --version
+
+if [[ "$update_only" == true && ! -x "$HOME/.local/bin/herdr" ]]; then
+    echo '[OK] Codex updated; Herdr is absent, so integration was skipped'
+    exit 0
+fi
 
 command -v herdr >/dev/null
 herdr integration install codex
