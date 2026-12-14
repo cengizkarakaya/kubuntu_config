@@ -1,15 +1,14 @@
-#!/usr/bin/env python3
 """Update an explicitly enrolled, manually managed ComfyUI checkout."""
 
 import argparse
 import fcntl
 import json
 import os
-from pathlib import Path
 import re
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 CONFIG = Path.home() / ".config/kubuntu-config/sysup-comfyui.json"
 OFFICIAL = re.compile(
