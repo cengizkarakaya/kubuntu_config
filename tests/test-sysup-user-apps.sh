@@ -21,7 +21,7 @@ cat > "$scratch/bin/package-fixture" <<'EOF'
 set -eu
 case "${0##*/}" in
   dpkg|apt-get|fwupdmgr|rustup) : ;;
-  sudo) exec "$@" ;;
+  sudo) [[ "${1:-}" != -n ]] || shift; exec "$@" ;;
   apt-mark) cat "$FIXTURE/manual" ;;
   dpkg-query) cat "$FIXTURE/apt" ;;
   getent)
