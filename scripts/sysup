@@ -19,6 +19,7 @@ FAILED=0
 WARNINGS=0
 RUN_STAGE_PID=""
 RUN_STAGE_HEARTBEAT=""
+WAIT_INTERRUPTED=0
 STAGE="idle"
 SYSUP_TTY_COLOR=0
 SNAP_DIR=""
@@ -426,6 +427,7 @@ PY
 }
 
 request_cancel() {
+    WAIT_INTERRUPTED=1
     ((CANCEL_REQUESTED)) && return 0
     CANCEL_REQUESTED=1
     warn 'Cancellation requested: current operation will finish before stopping.'
@@ -638,14 +640,24 @@ run_stage() {
     "$@" &
     RUN_STAGE_PID=$!
     (
-        while sleep 30; do
+        timer=""
+        trap 'if [[ -n "$timer" ]]; then kill "$timer" 2>/dev/null || true; wait "$timer" 2>/dev/null || true; fi; exit 0' TERM
+        while :; do
+            sleep 30 >/dev/null 2>&1 &
+            timer=$!
+            wait "$timer" || break
+            timer=""
             info "$label running ($((SECONDS-started))s); cancellation deferred until completion"
         done
     ) &
     RUN_STAGE_HEARTBEAT=$!
     while :; do
+        WAIT_INTERRUPTED=0
         wait "$RUN_STAGE_PID" && rc=0 || rc=$?
-        if ((rc > 128)) && kill -0 "$RUN_STAGE_PID" 2>/dev/null; then
+        # A caught signal can interrupt wait even if the stage exits while the
+        # trap is writing status. Reap Bash's saved status rather than polling
+        # whether the PID still exists.
+        if ((WAIT_INTERRUPTED && rc > 128)); then
             continue
         fi
         break
@@ -958,13 +970,18 @@ show_logs() {
 cancel_run() {
     local root_status="$SYSTEM_STATE_BASE/uid-$CALLER_UID/status.json" unit pid mode
     unit="$(get_field "$root_status" unit 2>/dev/null || true)"
-    if [[ "$unit" =~ ^kubuntu-sysup-${CALLER_UID}-[0-9]{8}T[0-9]{6}Z-[0-9]+\.service$ ]] &&
+    if [[ "$unit" =~ ^kubuntu-sysup-${CALLER_UID}-[0-9]{8}T[0-9]{6}Z-[0-9]+-supervised\.service$ ]] &&
        systemctl is-active --quiet "$unit"; then
         # MainPID is the lock-owning supervisor, which forwards SIGUSR1 only
         # to the worker, not to the running package-manager process group.
         sudo systemctl kill --kill-whom=main --signal=USR1 "$unit" || return $?
         info 'Cancellation requested; detached worker will finish its current stage.'
         return 0
+    fi
+    if [[ "$unit" =~ ^kubuntu-sysup-${CALLER_UID}-[0-9]{8}T[0-9]{6}Z-[0-9]+\.service$ ]] &&
+       systemctl is-active --quiet "$unit"; then
+        warn 'An older detached worker is active; let it finish before starting the new version.'
+        return 1
     fi
     local interactive_status="$USER_STATE/status.json"
     pid="$(get_field "$interactive_status" pid 2>/dev/null || true)"
@@ -991,7 +1008,7 @@ launch_auto() {
     [[ -e "$lock" ]] || (umask 077; : > "$lock")
     [[ -f "$lock" && ! -L "$lock" ]] || { error 'Unsafe bootstrap lock path'; return 2; }
     if ! flock -n -E 75 "$lock" true; then error 'Bootstrap/sysup already running'; return 75; fi
-    unit="kubuntu-sysup-${uid}-${RUN_ID//[^a-zA-Z0-9-]/}.service"
+    unit="kubuntu-sysup-${uid}-${RUN_ID//[^a-zA-Z0-9-]/}-supervised.service"
     info 'Authenticating to install a root-owned worker and start detached systemd service.'
     sudo -v || return $?
     sudo install -D -o root -g root -m 0755 -- "$SELF" "$WORKER_BINARY" || return $?
