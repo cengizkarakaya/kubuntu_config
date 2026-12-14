@@ -410,6 +410,17 @@ labeled unavailable, not misreported as zero updates. Ubuntu's
 `/run/reboot-required` marker is also checked (it describes system state,
 not necessarily updates from that run). The firmware stage remains report-only.
 
+Ctrl+C during interactive maintenance requests cancellation at the next stage
+boundary. The supervisor keeps the shared bootstrap lock until the worker
+exits, and package commands do not receive the terminal interrupt.
+`sysup cancel` sends the same request to a running detached supervisor.
+Refresh APT metadata on every resume, while keeping completed upgrade
+checkpoints; a failed refresh blocks APT downloads and installation.
+The interactive APT preview still uses cached metadata. The worker never
+prompts for a sudo password mid-run: if authorization has expired, that
+privileged stage fails visibly. Package configuration uses dpkg's default
+choice or keeps existing configuration files if no default is defined.
+
 The **KULLANICI PROGRAMLARI** summary section lists applications that were
 previously observed but are no longer installed. It covers user Flatpak apps
 (not runtimes), manually installed APT packages, Snap apps, and the CLI tools

@@ -19,6 +19,7 @@ FAILED=0
 WARNINGS=0
 RUN_STAGE_PID=""
 RUN_STAGE_HEARTBEAT=""
+WAIT_INTERRUPTED=0
 STAGE="idle"
 SYSUP_TTY_COLOR=0
 SNAP_DIR=""
@@ -50,7 +51,7 @@ warn()  { printf '[WARN] %s\n' "$*" >&2; }
 # Interactive runs keep files in the user's private state directory.
 write_status() {
     local phase="$1" detail="${2:-}"
-    python3 - "$STATE/status.json" "$RUN_ID" "$MODE" "$UNIT" "$$" "$STAGE" "$phase" "$detail" "$FAILED" "$WARNINGS" <<'PY'
+    /usr/bin/python3 -I - "$STATE/status.json" "$RUN_ID" "$MODE" "$UNIT" "$$" "$STAGE" "$phase" "$detail" "$FAILED" "$WARNINGS" <<'PY'
 import json, os, sys, tempfile
 path, run_id, mode, unit, pid, stage, phase, detail, failures, warnings = sys.argv[1:]
 obj = {"run_id": run_id, "mode": mode, "unit": unit, "pid": int(pid),
@@ -72,7 +73,7 @@ PY
 
 event() {
     local kind="$1" message="${2:-}" code="${3:-0}"
-    python3 - "$STATE/events.jsonl" "$RUN_ID" "$STAGE" "$kind" "$message" "$code" <<'PY'
+    /usr/bin/python3 -I - "$STATE/events.jsonl" "$RUN_ID" "$STAGE" "$kind" "$message" "$code" <<'PY'
 import datetime, json, sys
 path, run_id, stage, kind, message, rc = sys.argv[1:]
 with open(path, 'a', encoding='utf-8') as f:
@@ -92,7 +93,7 @@ summary_report() {
     local action="$1" state="$2" color="$3"
     local saved_log=""
     if [[ "$action" != view ]]; then saved_log="$LOG"; fi
-    python3 - "$action" "$state/status.json" "$state/events.jsonl" "$state/summary.json" "$color" "$saved_log" "$SNAP_DIR" "${TARGET_UID:-$CALLER_UID}" <<'PY'
+    /usr/bin/python3 -I - "$action" "$state/status.json" "$state/events.jsonl" "$state/summary.json" "$color" "$saved_log" "$SNAP_DIR" "${TARGET_UID:-$CALLER_UID}" <<'PY'
 import datetime as dt
 import json
 import os
@@ -335,7 +336,7 @@ PY
 get_field() {
     local path="$1" field="$2"
     [[ -r "$path" ]] || return 1
-    python3 - "$path" "$field" <<'PY'
+    /usr/bin/python3 -I - "$path" "$field" <<'PY'
 import json,sys
 try:
     with open(sys.argv[1], encoding='utf-8') as f: obj=json.load(f)
@@ -345,22 +346,89 @@ except (OSError,ValueError): sys.exit(1)
 PY
 }
 
-# Avoid acquiring/creating an APT lock manually: only the native apt/dpkg
-# processes own theirs. flock --close prevents script descendants inheriting
-# our maintenance lock, which previously survived orphaned shells.
+# Only apt/dpkg manage their own locks. This trusted supervisor holds the
+# shared bootstrap lock, while the worker runs in a separate process group.
 locked_execute() {
-    local state="$1"
-    shift
-    mkdir -p -- "$state"
-    local lock="$USER_STATE/bootstrap.lock"
-    [[ -f "$lock" && ! -L "$lock" ]] || { error "Unsafe or missing maintenance lock: $lock"; return 2; }
-    flock --exclusive --nonblock --close --conflict-exit-code 75 "$lock" "$SELF" __execute "$@"
-    local rc=$?
-    if ((rc == 75)); then error 'Another bootstrap/sysup operation is running'; fi
-    return "$rc"
+    exec /usr/bin/python3 -I - "$USER_STATE/bootstrap.lock" "$SELF" "$@" <<'PY'
+import fcntl
+import os
+import pwd
+import signal
+import stat
+import subprocess
+import sys
+
+lock_path, executable, *worker_args = sys.argv[1:]
+uid = int(worker_args[2])
+
+def open_lock(path):
+    return os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+
+try:
+    if os.geteuid() == 0:
+        account = pwd.getpwuid(uid)
+        saved_gid, saved_groups = os.getegid(), os.getgroups()
+        try:
+            # Open the user's path without root filesystem privileges.
+            os.setgroups(os.getgrouplist(account.pw_name, account.pw_gid))
+            os.setegid(account.pw_gid)
+            os.seteuid(uid)
+            fd = open_lock(lock_path)
+        finally:
+            os.seteuid(0)
+            os.setegid(saved_gid)
+            os.setgroups(saved_groups)
+    else:
+        fd = open_lock(lock_path)
+    info = os.fstat(fd)
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != uid:
+        raise ValueError('unsafe maintenance lock')
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError:
+    print('[FAIL] Another bootstrap/sysup operation is running.', file=sys.stderr)
+    sys.exit(75)
+except (OSError, ValueError, KeyError):
+    print('[FAIL] Unsafe or missing shared maintenance lock.', file=sys.stderr)
+    sys.exit(2)
+
+worker = None
+cancelled = False
+
+def request_cancel(_signum, _frame):
+    global cancelled
+    if cancelled:
+        return
+    cancelled = True
+    if worker is not None:
+        try:
+            worker.send_signal(signal.SIGUSR1)
+        except ProcessLookupError:
+            pass
+
+for signum in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM, signal.SIGUSR1):
+    signal.signal(signum, request_cancel)
+
+# The parent still owns the lock. Neither the worker nor its children inherit
+# it. Terminal Ctrl+C reaches the supervisor, not the active transaction.
+if cancelled:
+    sys.exit(130)
+try:
+    worker = subprocess.Popen(['/bin/bash', executable, '__execute', *worker_args],
+                              process_group=0, stdin=subprocess.DEVNULL)
+except OSError:
+    print('[FAIL] Could not start the maintenance worker.', file=sys.stderr)
+    sys.exit(2)
+if cancelled:
+    worker.send_signal(signal.SIGUSR1)
+rc = worker.wait()
+os.close(fd)
+sys.exit(rc if rc >= 0 else 128 - rc)
+PY
 }
 
 request_cancel() {
+    WAIT_INTERRUPTED=1
+    ((CANCEL_REQUESTED)) && return 0
     CANCEL_REQUESTED=1
     warn 'Cancellation requested: current operation will finish before stopping.'
     write_status 'cancel_requested' 'Waiting for current stage to finish' || true
@@ -388,7 +456,7 @@ setup_run_state() {
     # Every attempted run gets a new log; JSONL retains the historical events.
     LOG="$STATE/sysup-$RUN_ID.log"
     SNAP_DIR="$(mktemp -d "$STATE/.sysup-snap-$RUN_ID-XXXXXX")" || return 1
-    exec > >(tee -a "$LOG") 2>&1
+    exec > >(trap '' INT HUP TERM; exec tee -i --output-error=warn -a "$LOG") 2>&1
     trap request_cancel USR1
     trap request_cancel INT
     # HUP/TERM are handled as deferred requests only when the session survives.
@@ -415,14 +483,14 @@ user_cmd() {
 }
 
 root_cmd() {
-    if [[ "$MODE" == automatic ]]; then "$@"; else sudo "$@"; fi
+    if [[ "$MODE" == automatic ]]; then "$@"; else sudo -n "$@"; fi
 }
 
 apt_clean() {
     local audit
     audit="$(dpkg --audit 2>&1)" || return 1
     if [[ -n "$audit" ]]; then
-        warn "Incomplete dpkg configuration detected:\n$audit"
+        warn "Incomplete dpkg configuration detected:"$'\n'"$audit"
         return 1
     fi
 }
@@ -450,7 +518,7 @@ run_apt_update() {
 # Report only validated public Debian archive filenames; never copy URLs,
 # credentials, raw server responses or terminal escapes to the readable summary.
 apt_fetch_diagnostics() {
-    python3 - "$1" <<'PY'
+    /usr/bin/python3 -I - "$1" <<'PY'
 import re
 import sys
 from urllib.parse import unquote, urlsplit
@@ -492,15 +560,13 @@ run_apt_download() {
 }
 
 run_apt_upgrade() {
-    if [[ "$MODE" == automatic ]]; then
-        env DEBIAN_FRONTEND=noninteractive APT_LISTCHANGES_FRONTEND=none \
-            apt-get -o DPkg::Lock::Timeout=30 \
-            -o Dpkg::Options::=--force-confdef \
-            -o Dpkg::Options::=--force-confold \
-            --no-remove --yes --no-download full-upgrade </dev/null
-    else
-        sudo apt-get -o DPkg::Lock::Timeout=30 --no-remove --yes --no-download full-upgrade
-    fi
+    # Package stages cannot read from the terminal. Keep existing conffiles
+    # when dpkg has no safe default, including in the interactive workflow.
+    root_cmd env DEBIAN_FRONTEND=noninteractive APT_LISTCHANGES_FRONTEND=none \
+        apt-get -o DPkg::Lock::Timeout=30 \
+        -o Dpkg::Options::=--force-confdef \
+        -o Dpkg::Options::=--force-confold \
+        --no-remove --yes --no-download full-upgrade </dev/null
 }
 
 run_flatpak() {
@@ -541,7 +607,7 @@ run_stage() {
     local key="$1" label="$2" host="$3"; shift 3
     local rc=0 started=$SECONDS reportable=0
     STAGE="$key"
-    if ((RESUME)) && [[ "$key" != apt_download ]] && grep -Fqx -- "$key" "$STATE/completed.txt" 2>/dev/null; then
+    if ((RESUME)) && [[ "$key" != apt_download && "$key" != apt_metadata ]] && grep -Fqx -- "$key" "$STATE/completed.txt" 2>/dev/null; then
         info "[SKIP] $label: previously completed"
         event skipped "$label already completed"
         return 0
@@ -574,14 +640,24 @@ run_stage() {
     "$@" &
     RUN_STAGE_PID=$!
     (
-        while sleep 30; do
+        timer=""
+        trap 'if [[ -n "$timer" ]]; then kill "$timer" 2>/dev/null || true; wait "$timer" 2>/dev/null || true; fi; exit 0' TERM
+        while :; do
+            sleep 30 >/dev/null 2>&1 &
+            timer=$!
+            wait "$timer" || break
+            timer=""
             info "$label running ($((SECONDS-started))s); cancellation deferred until completion"
         done
     ) &
     RUN_STAGE_HEARTBEAT=$!
     while :; do
+        WAIT_INTERRUPTED=0
         wait "$RUN_STAGE_PID" && rc=0 || rc=$?
-        if ((rc > 128)) && kill -0 "$RUN_STAGE_PID" 2>/dev/null; then
+        # A caught signal can interrupt wait even if the stage exits while the
+        # trap is writing status. Reap Bash's saved status rather than polling
+        # whether the PID still exists.
+        if ((WAIT_INTERRUPTED && rc > 128)); then
             continue
         fi
         break
@@ -594,9 +670,10 @@ run_stage() {
     if ((reportable)); then
         user_cmd python3 "$ROOT/scripts/sysup-report.py" capture "$key" \
             > "$SNAP_DIR/$key-after.json" || warn "Final $key inventory unavailable"
-        python3 "$ROOT/scripts/sysup-report.py" compare "$key" \
-            "$SNAP_DIR/$key-before.json" "$SNAP_DIR/$key-after.json" \
-            > "$SNAP_DIR/$key-changes.json" || warn "$key comparison unavailable"
+        # Stream private snapshots; the repository helper always runs as the desktop user.
+        cat -- "$SNAP_DIR/$key-before.json" "$SNAP_DIR/$key-after.json" |
+            user_cmd python3 "$ROOT/scripts/sysup-report.py" compare-stdin "$key" \
+                > "$SNAP_DIR/$key-changes.json" || warn "$key comparison unavailable"
     fi
 
     if ((rc == 3)) && [[ "$key" == flatpak ]]; then
@@ -618,7 +695,7 @@ run_stage() {
 # Keep reports compact: last summary.json replaces the previous one, and
 # retain only recent transaction logs/events. Never touch other application logs.
 prune_history() {
-    python3 - "$1" "$RUN_ID" <<'PY'
+    /usr/bin/python3 -I - "$1" "$RUN_ID" <<'PY'
 import json, os, pathlib, re, shutil, sys, tempfile
 
 state = pathlib.Path(sys.argv[1])
@@ -752,8 +829,9 @@ execute_run() {
     fi
     # APT failures block only APT upgrades, not independent package ecosystems.
     if apt_clean; then
+        local metadata_failures=$FAILED
         run_stage apt_metadata 'APT repository metadata' - run_apt_update
-        if grep -Fqx apt_metadata "$STATE/completed.txt"; then
+        if ((FAILED == metadata_failures && !CANCEL_REQUESTED)); then
             if ((RESUME)) && grep -Fqx apt_upgrade "$STATE/completed.txt"; then
                 run_stage apt_upgrade 'APT package upgrades' - run_apt_upgrade
             else
@@ -802,7 +880,7 @@ execute_run() {
     done
     ((CANCEL_REQUESTED)) && { finish_run; return $?; }
     if [[ -f "$TARGET_HOME/.config/kubuntu-config/sysup-comfyui.json" ]]; then
-        update_user_app comfyui 'ComfyUI update' - python3 "$ROOT/scripts/sysup-comfyui.py" apply
+        update_user_app comfyui 'ComfyUI update' github.com python3 "$ROOT/scripts/sysup-comfyui.py" apply
     fi
     ((CANCEL_REQUESTED)) && { finish_run; return $?; }
     if command -v fwupdmgr >/dev/null 2>&1; then
@@ -892,20 +970,25 @@ show_logs() {
 cancel_run() {
     local root_status="$SYSTEM_STATE_BASE/uid-$CALLER_UID/status.json" unit pid mode
     unit="$(get_field "$root_status" unit 2>/dev/null || true)"
-    if [[ "$unit" == kubuntu-sysup-*.service ]]; then
-        pid="$(get_field "$root_status" pid 2>/dev/null || true)"
-        if [[ "$pid" =~ ^[0-9]+$ && "$pid" != 0 && -r "/proc/$pid/cgroup" && -r "/proc/$pid/cmdline" ]] && \n           grep -Fq "$unit" "/proc/$pid/cgroup" && \n           tr '\0' ' ' < "/proc/$pid/cmdline" | grep -Fq '__execute'; then
-            sudo kill -USR1 "$pid"
-            info 'Cancellation requested; detached worker will finish its current stage.'
-            return 0
-        fi
+    if [[ "$unit" =~ ^kubuntu-sysup-${CALLER_UID}-[0-9]{8}T[0-9]{6}Z-[0-9]+-supervised\.service$ ]] &&
+       systemctl is-active --quiet "$unit"; then
+        # MainPID is the lock-owning supervisor, which forwards SIGUSR1 only
+        # to the worker, not to the running package-manager process group.
+        sudo systemctl kill --kill-whom=main --signal=USR1 "$unit" || return $?
+        info 'Cancellation requested; detached worker will finish its current stage.'
+        return 0
+    fi
+    if [[ "$unit" =~ ^kubuntu-sysup-${CALLER_UID}-[0-9]{8}T[0-9]{6}Z-[0-9]+\.service$ ]] &&
+       systemctl is-active --quiet "$unit"; then
+        warn 'An older detached worker is active; let it finish before starting the new version.'
+        return 1
     fi
     local interactive_status="$USER_STATE/status.json"
     pid="$(get_field "$interactive_status" pid 2>/dev/null || true)"
     mode="$(get_field "$interactive_status" mode 2>/dev/null || true)"
     if [[ "$mode" == interactive && "$pid" =~ ^[0-9]+$ && -r "/proc/$pid/cmdline" ]] && \
        tr '\0' ' ' < "/proc/$pid/cmdline" | grep -Fq '__execute'; then
-        kill -USR1 "$pid"
+        kill -USR1 "$pid" || return $?
         info 'Cancellation requested; interactive worker will finish its current stage.'
     else
         warn 'No active sysup worker found.'
@@ -925,7 +1008,7 @@ launch_auto() {
     [[ -e "$lock" ]] || (umask 077; : > "$lock")
     [[ -f "$lock" && ! -L "$lock" ]] || { error 'Unsafe bootstrap lock path'; return 2; }
     if ! flock -n -E 75 "$lock" true; then error 'Bootstrap/sysup already running'; return 75; fi
-    unit="kubuntu-sysup-${uid}-${RUN_ID//[^a-zA-Z0-9-]/}.service"
+    unit="kubuntu-sysup-${uid}-${RUN_ID//[^a-zA-Z0-9-]/}-supervised.service"
     info 'Authenticating to install a root-owned worker and start detached systemd service.'
     sudo -v || return $?
     sudo install -D -o root -g root -m 0755 -- "$SELF" "$WORKER_BINARY" || return $?
@@ -966,7 +1049,8 @@ main() {
         else
             mkdir -p "$USER_STATE"
             [[ -e "$USER_STATE/bootstrap.lock" ]] || : > "$USER_STATE/bootstrap.lock"
-            info 'Interactive mode: keep this terminal open until completion.'
+            info 'Interactive mode: review the plan and confirm; package stages run without prompts.'
+            info 'If sudo authorization expires, a privileged stage fails instead of waiting for a password.'
             sudo -v || return $?
             info 'Proposed APT changes (cached metadata; simulated):'
             apt-get -s --no-remove full-upgrade || return $?
@@ -974,7 +1058,7 @@ main() {
             local answer
             IFS= read -r answer < /dev/tty || return 1
             case "$answer" in y|Y|yes|YES) ;; *) info 'Cancelled'; return 0;; esac
-            locked_execute "$USER_STATE" interactive "$ROOT" "$CALLER_UID" "$resume" '' "$RUN_ID"
+            locked_execute interactive "$ROOT" "$CALLER_UID" "$resume" '' "$RUN_ID"
         fi
         ;;
       __execute)
@@ -991,9 +1075,11 @@ main() {
         [[ -n "$home" ]] || return 2
         USER_STATE="$home/.local/state/kubuntu-config"
         [[ -f "$USER_STATE/bootstrap.lock" && ! -L "$USER_STATE/bootstrap.lock" ]] || { error 'Missing or unsafe shared lock'; return 2; }
-        locked_execute "$USER_STATE" automatic "$root" "$uid" "$resumeflag" "$unit" "$run"
+        locked_execute automatic "$root" "$uid" "$resumeflag" "$unit" "$run"
         ;;
       *) usage; return 2 ;;
     esac
 }
-main "$@"
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    main "$@"
+fi

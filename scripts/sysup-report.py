@@ -98,28 +98,35 @@ def display(entry, other):
     return version
 
 
-def compare(stage, before_path, after_path):
+def compare_snapshots(before, after):
+    if before.get('status') != 'ok' or after.get('status') != 'ok':
+        errors = [snapshot.get('error', '') for snapshot in (before, after)
+                  if snapshot.get('status') != 'ok']
+        return {'status': 'unavailable', 'changes': [], 'error': '; '.join(errors)[:240]}
+    old, new = before['items'], after['items']
+    changes = []
+    for name in sorted(old.keys() | new.keys()):
+        a, b = old.get(name), new.get(name)
+        if a == b:
+            continue
+        kind = 'installed' if a is None else ('removed' if b is None else 'updated')
+        changes.append({'name': name, 'kind': kind,
+                        'before': display(a, b or {}) if a else '—',
+                        'after': display(b, a or {}) if b else '—'})
+    return {'status': 'ok', 'changes': changes, 'checked': len(new)}
+
+
+def compare(before_path=None, after_path=None):
     try:
-        with open(before_path, encoding='utf-8') as handle:
-            before = json.load(handle)
-        with open(after_path, encoding='utf-8') as handle:
-            after = json.load(handle)
-        if before.get('status') != 'ok' or after.get('status') != 'ok':
-            errors = [snapshot.get('error', '') for snapshot in (before, after)
-                      if snapshot.get('status') != 'ok']
-            return {'status': 'unavailable', 'changes': [], 'error': '; '.join(errors)[:240]}
-        old, new = before['items'], after['items']
-        changes = []
-        for name in sorted(old.keys() | new.keys()):
-            a, b = old.get(name), new.get(name)
-            if a == b:
-                continue
-            kind = 'installed' if a is None else ('removed' if b is None else 'updated')
-            changes.append({'name': name, 'kind': kind,
-                            'before': display(a, b or {}) if a else '—',
-                            'after': display(b, a or {}) if b else '—'})
-        return {'status': 'ok', 'changes': changes, 'checked': len(new)}
-    except (OSError, ValueError, KeyError, TypeError) as exc:
+        if before_path is None:
+            before, after = (json.loads(sys.stdin.readline()) for _ in range(2))
+        else:
+            with open(before_path, encoding='utf-8') as handle:
+                before = json.load(handle)
+            with open(after_path, encoding='utf-8') as handle:
+                after = json.load(handle)
+        return compare_snapshots(before, after)
+    except (OSError, ValueError, AttributeError, KeyError, TypeError) as exc:
         return {'status': 'unavailable', 'changes': [], 'error': str(exc)[:240]}
 
 
@@ -127,9 +134,11 @@ def main(argv):
     if len(argv) == 3 and argv[1] == 'capture':
         output = capture(argv[2])
     elif len(argv) == 5 and argv[1] == 'compare' and argv[2] in STAGES:
-        output = compare(argv[2], argv[3], argv[4])
+        output = compare(argv[3], argv[4])
+    elif len(argv) == 3 and argv[1] == 'compare-stdin' and argv[2] in STAGES:
+        output = compare()
     else:
-        raise SystemExit('usage: sysup-report.py capture STAGE | compare STAGE BEFORE AFTER')
+        raise SystemExit('usage: sysup-report.py capture STAGE | compare STAGE BEFORE AFTER | compare-stdin STAGE')
     json.dump(output, sys.stdout, ensure_ascii=False, separators=(',', ':'))
     print()
 

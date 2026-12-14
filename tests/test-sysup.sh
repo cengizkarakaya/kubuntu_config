@@ -32,6 +32,7 @@ exec /usr/bin/getent "$@"
 STUB
 cat > "$WORK/bin/sudo" <<'STUB'
 #!/usr/bin/env bash
+[[ "${1:-}" != -n ]] || shift
 exec "$@"
 STUB
 cat > "$WORK/bin/dpkg" <<'STUB'
@@ -41,7 +42,23 @@ STUB
 cat > "$WORK/bin/apt-get" <<'STUB'
 #!/usr/bin/env bash
 printf 'apt-get %s\n' "$*" >> "$MOCK_TRACE"
-if [[ "${MOCK_APT_SLEEP:-0}" == 1 && "$*" == *update* ]]; then sleep 2; fi
+if [[ "$*" == *update* ]]; then
+    if [[ "${MOCK_APT_SLEEP:-0}" == 1 ]]; then sleep 2; fi
+    if [[ "${MOCK_APT_GATE:-0}" == 1 ]]; then
+        trap 'printf "apt-interrupted\n" >> "$MOCK_TRACE"; exit 99' INT HUP TERM PIPE
+        printf 'apt-ready\n' >> "$MOCK_TRACE"
+        for _ in {1..250}; do
+            if [[ -f "$MOCK_TRACE.release" ]]; then
+                printf 'APT continued writing after cancellation request\n'
+                printf 'apt-finished\n' >> "$MOCK_TRACE"
+                exit 0
+            fi
+            sleep .02
+        done
+        exit 99
+    fi
+    if [[ "${MOCK_APT_METADATA_FAIL:-0}" == 1 ]]; then exit 101; fi
+fi
 if [[ "$*" == *--download-only* && "${MOCK_APT_DOWNLOAD_FAIL:-0}" == 1 ]]; then
     echo 'E: Failed to fetch https://user:private@example.invalid/pool/libc6-dbg_2.44-1ubuntu2.2_amd64.deb Connection reset by peer'
     echo 'E: Unable to fetch some archives'
@@ -150,12 +167,13 @@ if grep -q $'\033' "$WORK/summary.out"; then
     echo 'Unexpected ANSI in a non-TTY summary' >&2; exit 1
 fi
 
-# Resume must skip completed APT and Snap stages, but repeat failed Flatpak.
+# Resume must refresh APT metadata, skip completed upgrades and Snap, and retry Flatpak.
 : > "$MOCK_TRACE"
 export MOCK_FLATPAK_FAIL=0
 bash "$SYSUP" __execute interactive "$WORK/repo" "$(id -u)" 1 '' 'test-resumed'
-if grep -q 'apt-get' "$MOCK_TRACE"; then
-    echo '[FAIL] Unexpected stage executed' >&2; exit 1
+grep -q '^apt-get .* update$' "$MOCK_TRACE"
+if grep -q 'full-upgrade' "$MOCK_TRACE"; then
+    echo '[FAIL] Completed APT upgrade was repeated' >&2; exit 1
 fi
 if grep -q '^snap$' "$MOCK_TRACE"; then
     echo '[FAIL] Unexpected stage executed' >&2; exit 1
@@ -248,6 +266,18 @@ trace = open(sys.argv[1], encoding='utf-8').read()
 assert trace.index('--download-only') < trace.index('--no-download')
 PY
 
+# If a refresh fails, an old successful metadata entry must not permit downloads.
+printf '{"status":"failed"}\n' > "$HOME/.local/state/kubuntu-config/status.json"
+printf '%s\n' apt_metadata >> "$HOME/.local/state/kubuntu-config/completed.txt"
+: > "$MOCK_TRACE"
+export MOCK_APT_METADATA_FAIL=1
+if bash "$SYSUP" __execute interactive "$WORK/repo" "$(id -u)" 1 '' 'test-metadata-failed' > "$WORK/metadata.out"; then
+    echo '[FAIL] Expected metadata refresh failure' >&2; exit 1
+fi
+grep -q '^apt-get .* update$' "$MOCK_TRACE"
+! grep -q 'full-upgrade' "$MOCK_TRACE"
+export MOCK_APT_METADATA_FAIL=0
+
 # Cancellation signal is deferred until the running APT metadata command ends.
 : > "$MOCK_TRACE"
 : > "$HOME/.local/state/kubuntu-config/completed.txt"
@@ -281,6 +311,103 @@ PY
 bash "$SYSUP" status > "$WORK/status.out"
 grep -q 'İPTAL EDİLDİ' "$WORK/status.out"
 grep -q 'APT repository metadata' "$WORK/status.out"
+
+# Ctrl+C reaches a whole foreground process group. Verify that an ongoing mock
+# transaction still writes to the log and that the shared lock survives to its end.
+python3 - "$SYSUP" "$WORK/repo" "$WORK" <<'PY'
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+sysup, repo, work = sys.argv[1:]
+trace = Path(os.environ['MOCK_TRACE'])
+trace.write_text('')
+home = Path(os.environ['HOME'])
+state = home / '.local/state/kubuntu-config'
+lock = state / 'bootstrap.lock'
+env = dict(os.environ, MOCK_APT_GATE='1', MOCK_APT_SLEEP='0')
+command = ['bash', '-c',
+           'source "$1"; SELF="$1"; locked_execute interactive '
+           '"$2" "$(id -u)" 0 "" test-group-cancel', 'test', sysup, repo]
+with open(Path(work) / 'group.out', 'w+', encoding='utf-8') as log:
+    proc = subprocess.Popen(command, env=env, start_new_session=True, stdout=log, stderr=log)
+    try:
+        for _ in range(250):
+            if 'apt-ready' in trace.read_text():
+                break
+            if proc.poll() is not None:
+                raise AssertionError(f'worker exited before stage: {proc.returncode}')
+            time.sleep(.02)
+        else:
+            raise AssertionError('mock APT stage did not start')
+        os.killpg(proc.pid, signal.SIGINT)
+        for _ in range(100):
+            current = json.loads((state / 'status.json').read_text())
+            if current['status'] == 'cancel_requested':
+                break
+            time.sleep(.02)
+        else:
+            raise AssertionError('cancellation was not recorded')
+        assert proc.poll() is None
+        assert subprocess.run(['flock', '-n', str(lock), 'true'], check=False).returncode == 1
+        trace.with_name(trace.name + '.release').touch()
+        assert proc.wait(timeout=10) == 130
+        assert subprocess.run(['flock', '-n', str(lock), 'true'], check=False).returncode == 0
+        assert 'apt-finished' in trace.read_text() and 'apt-interrupted' not in trace.read_text()
+        assert '--download-only' not in trace.read_text()
+        result = json.loads((state / 'summary.json').read_text())
+        assert result['status'] == 'cancelled', result
+        assert any(row['key'] == 'apt_metadata' and row['outcome'] == 'success'
+                   for row in result['stages']), result
+    finally:
+        trace.with_name(trace.name + '.release').touch()
+        if proc.poll() is None:
+            proc.terminate()
+            proc.wait(timeout=10)
+PY
+grep -F 'apt-finished' "$MOCK_TRACE"
+grep -F 'APT continued writing after cancellation request' "$WORK/group.out"
+
+# Detached cancel routes SIGUSR1 only to the active, caller-owned unit's main
+# supervisor. Merely storing a PID or the name of a different unit is not enough.
+cat > "$WORK/bin/systemctl" <<'STUB'
+#!/usr/bin/env bash
+printf 'systemctl %s\n' "$*" >> "$MOCK_TRACE"
+case "$1" in
+  is-active) [[ "${MOCK_UNIT_ACTIVE:-1}" == 1 ]] ;;
+  kill) exit "${MOCK_KILL_RC:-0}" ;;
+  *) exit 2 ;;
+esac
+STUB
+chmod +x "$WORK/bin/systemctl"
+SYSTEM_FIX="$WORK/system/uid-$(id -u)"
+mkdir -p "$SYSTEM_FIX"
+unit="kubuntu-sysup-$(id -u)-20261214T223000Z-123-supervised.service"
+printf '{"unit":"%s","mode":"automatic"}\n' "$unit" > "$SYSTEM_FIX/status.json"
+cancel_detached() {
+    bash -c 'source "$1"; SYSTEM_STATE_BASE="$2"; cancel_run' _ "$SYSUP" "$WORK/system"
+}
+: > "$MOCK_TRACE"
+cancel_detached
+grep -Fx "systemctl kill --kill-whom=main --signal=USR1 $unit" "$MOCK_TRACE"
+if MOCK_KILL_RC=9 cancel_detached; then
+    echo '[FAIL] A denied detached signal was reported as successful' >&2; exit 1
+fi
+if MOCK_UNIT_ACTIVE=0 cancel_detached; then
+    echo '[FAIL] Inactive detached unit accepted' >&2; exit 1
+fi
+printf '{"unit":"%s"}\n' "${unit%-supervised.service}.service" > "$SYSTEM_FIX/status.json"
+: > "$MOCK_TRACE"
+! cancel_detached
+! grep -q '^systemctl kill' "$MOCK_TRACE"
+printf '{"unit":"kubuntu-sysup-0-20261214T223000Z-123-supervised.service"}\n' > "$SYSTEM_FIX/status.json"
+: > "$MOCK_TRACE"
+! cancel_detached
+test ! -s "$MOCK_TRACE"
 
 # Render deterministic package totals without invoking any update command.
 # A real pseudo-terminal is needed to exercise auto color detection.
@@ -338,3 +465,4 @@ PY
 echo '[PASS] sysup Flatpak counts, error isolation, resume, cancellation and readable final summaries (mocked)'
 
 bash "$(dirname -- "$0")/test-sysup-user-apps.sh"
+bash "$(dirname -- "$0")/test-sysup-comfyui.sh"
