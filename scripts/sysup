@@ -179,6 +179,13 @@ if action != 'view':
                 summary['user_apps'] = json.load(handle)
         except (OSError, ValueError):
             summary['user_apps'] = None
+        conffiles_path = os.path.join(snapshot_dir, 'apt-conffiles.json')
+        if os.path.isfile(conffiles_path):
+            try:
+                with open(conffiles_path, encoding='utf-8') as handle:
+                    summary['apt_conffiles'] = json.load(handle)
+            except (OSError, ValueError):
+                summary['apt_conffiles'] = None
     # Ubuntu's reboot-required marker reports system state, not necessarily
     # changes made by this particular sysup invocation.
     summary['reboot_required'] = os.path.exists('/run/reboot-required')
@@ -322,6 +329,16 @@ if 'user_apps' in summary:
             for name in apps.get(key, []):
                 clean_name = str(name).replace('\n', ' ')[:160]
                 print(f'    {c(f"[{label}]", tone)} {clean_name}')
+if 'apt_conffiles' in summary:
+    conffiles = summary['apt_conffiles']
+    if not conffiles or conffiles.get('status') != 'ok':
+        print('  APT yapılandırma dosyaları: kontrol edilemedi.')
+    elif conffiles['count']:
+        print(c(f"  İNCELEME BEKLEYEN APT YAPILANDIRMALARI: {conffiles['count']}", '1;33'))
+        for path in conffiles['paths']:
+            print('    ' + path)
+        if conffiles['count'] > len(conffiles['paths']):
+            print('    … yalnızca ilk 50 dosya gösteriliyor.')
 if 'reboot_required' in summary:
     print('  Yeniden başlatma (APT işareti): ' +
           (c('GEREKLİ', '1;33') if summary['reboot_required']
@@ -394,9 +411,14 @@ except (OSError, ValueError, KeyError):
 worker = None
 cancelled = False
 
-def request_cancel(_signum, _frame):
+def request_cancel(signum, _frame):
     global cancelled
     if cancelled:
+        if signum == signal.SIGINT:
+            try:
+                os.write(2, b'[INFO] Cancellation already requested; waiting for the current stage.\n')
+            except OSError:
+                pass
         return
     cancelled = True
     if worker is not None:
@@ -412,14 +434,40 @@ for signum in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM, signal.SIGUSR1):
 # it. Terminal Ctrl+C reaches the supervisor, not the active transaction.
 if cancelled:
     sys.exit(130)
+# Allow background terminal writes even with stty tostop. Only the child
+# inherits this ignored disposition; no terminal setting is modified.
+old_ttou = signal.signal(signal.SIGTTOU, signal.SIG_IGN)
 try:
     worker = subprocess.Popen(['/bin/bash', executable, '__execute', *worker_args],
                               process_group=0, stdin=subprocess.DEVNULL)
 except OSError:
     print('[FAIL] Could not start the maintenance worker.', file=sys.stderr)
     sys.exit(2)
+finally:
+    signal.signal(signal.SIGTTOU, old_ttou)
 if cancelled:
     worker.send_signal(signal.SIGUSR1)
+
+# Maintain the user's existing, terminal-scoped authorization only while
+# this approved interactive run is active. Never prompt or change sudoers.
+renew = worker_args[0] == 'interactive' and os.geteuid() != 0
+while renew and not cancelled:
+    try:
+        worker.wait(timeout=120)
+        break
+    except subprocess.TimeoutExpired:
+        if cancelled or worker.poll() is not None:
+            break
+        try:
+            validation = subprocess.run(['sudo', '-n', '-v'], stdin=subprocess.DEVNULL,
+                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                        timeout=5, check=False)
+            renew = validation.returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            renew = False
+        if not renew:
+            print('[WARN] Sudo authorization could not be renewed. A privileged stage may fail;'
+                  ' finish this run, then resume and authenticate again.', file=sys.stderr, flush=True)
 rc = worker.wait()
 os.close(fd)
 sys.exit(rc if rc >= 0 else 128 - rc)
@@ -559,14 +607,51 @@ run_apt_download() {
     return "$rc"
 }
 
+capture_conffiles() {
+    # Metadata only. Do not follow symlinks, cross filesystems, or read contents.
+    root_cmd find -P /etc -xdev -type f -name '*.dpkg-dist' \
+        -printf '%p\0%i:%T@:%C@:%s\0'
+}
+
 run_apt_upgrade() {
-    # Package stages cannot read from the terminal. Keep existing conffiles
-    # when dpkg has no safe default, including in the interactive workflow.
+    local rc=0 conffiles_before=0
+    local report="$SNAP_DIR/apt-conffiles.json"
+    printf '{"status":"unavailable"}\n' > "$report"
+    if capture_conffiles > "$SNAP_DIR/apt-conffiles-before"; then
+        conffiles_before=1
+    fi
+    # Keep existing conffiles when dpkg has no safe default.
     root_cmd env DEBIAN_FRONTEND=noninteractive APT_LISTCHANGES_FRONTEND=none \
         apt-get -o DPkg::Lock::Timeout=30 \
         -o Dpkg::Options::=--force-confdef \
         -o Dpkg::Options::=--force-confold \
-        --no-remove --yes --no-download full-upgrade </dev/null
+        --no-remove --yes --no-download full-upgrade </dev/null || rc=$?
+    if ((conffiles_before)) && capture_conffiles > "$SNAP_DIR/apt-conffiles-after"; then
+        /usr/bin/python3 -I - "$SNAP_DIR/apt-conffiles-before" "$SNAP_DIR/apt-conffiles-after" \
+            > "$report" <<'PY'
+import json
+import os
+import sys
+from pathlib import Path
+
+def snapshots(path):
+    fields = Path(path).read_bytes().split(b'\0')
+    if fields.pop() or len(fields) % 2:
+        raise ValueError('Incomplete conffile inventory')
+    return dict(zip(fields[::2], fields[1::2]))
+
+try:
+    before, after = (snapshots(path) for path in sys.argv[1:])
+    changed = [os.fsdecode(path) for path in sorted(after) if before.get(path) != after[path]]
+    changed = [path for path in changed if path.startswith('/etc/')
+               and path.endswith('.dpkg-dist') and path.isprintable()]
+    result = {'status': 'ok', 'count': len(changed), 'paths': changed[:50]}
+except (OSError, ValueError):
+    result = {'status': 'unavailable'}
+print(json.dumps(result))
+PY
+    fi
+    return "$rc"
 }
 
 run_flatpak() {
@@ -1050,14 +1135,14 @@ main() {
             mkdir -p "$USER_STATE"
             [[ -e "$USER_STATE/bootstrap.lock" ]] || : > "$USER_STATE/bootstrap.lock"
             info 'Interactive mode: review the plan and confirm; package stages run without prompts.'
-            info 'If sudo authorization expires, a privileged stage fails instead of waiting for a password.'
-            sudo -v || return $?
             info 'Proposed APT changes (cached metadata; simulated):'
             apt-get -s --no-remove full-upgrade || return $?
             printf 'Apply available updates? [y/N] ' > /dev/tty
             local answer
             IFS= read -r answer < /dev/tty || return 1
             case "$answer" in y|Y|yes|YES) ;; *) info 'Cancelled'; return 0;; esac
+            sudo -v || return $?
+            info 'Sudo is refreshed only during this run and never prompts mid-stage.'
             locked_execute interactive "$ROOT" "$CALLER_UID" "$resume" '' "$RUN_ID"
         fi
         ;;
