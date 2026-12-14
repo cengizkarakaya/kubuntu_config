@@ -92,14 +92,14 @@ summary_report() {
     local action="$1" state="$2" color="$3"
     local saved_log=""
     if [[ "$action" != view ]]; then saved_log="$LOG"; fi
-    python3 - "$action" "$state/status.json" "$state/events.jsonl" "$state/summary.json" "$color" "$saved_log" "$SNAP_DIR" <<'PY'
+    python3 - "$action" "$state/status.json" "$state/events.jsonl" "$state/summary.json" "$color" "$saved_log" "$SNAP_DIR" "${TARGET_UID:-$CALLER_UID}" <<'PY'
 import datetime as dt
 import json
 import os
 import sys
 import tempfile
 
-action, status_path, events_path, summary_path, color, log_path, snapshot_dir = sys.argv[1:]
+action, status_path, events_path, summary_path, color, log_path, snapshot_dir, target_uid = sys.argv[1:]
 if action != 'view':
     with open(status_path, encoding='utf-8') as handle:
         status = json.load(handle)
@@ -126,8 +126,12 @@ if action != 'view':
             pending[key].setdefault('fetch_errors', []).append(event.get('message', ''))
         elif kind in ('stage_ok', 'stage_failed', 'skipped'):
             if kind == 'skipped':
-                row = {'key': key, 'name': str(event.get('message', key)).replace(' already completed', ''),
-                       'outcome': 'skipped', 'seconds': 0, 'code': 0, 'reason': 'Previously completed'}
+                label, _, reason = str(event.get('message', key)).partition(': ')
+                if label.endswith(' already completed'):
+                    label = label.removesuffix(' already completed')
+                    reason = 'Previously completed'
+                row = {'key': key, 'name': label, 'outcome': 'skipped',
+                       'seconds': 0, 'code': 0, 'reason': reason}
                 stages.append(row)
                 continue
             row = pending.pop(key, None)
@@ -168,6 +172,12 @@ if action != 'view':
                     updates[key] = {'status': 'unavailable', 'changes': [],
                                     'error': str(exc)[:160]}
     summary['updates'] = updates
+    if snapshot_dir:
+        try:
+            with open(os.path.join(snapshot_dir, 'user-apps.json'), encoding='utf-8') as handle:
+                summary['user_apps'] = json.load(handle)
+        except (OSError, ValueError):
+            summary['user_apps'] = None
     # Ubuntu's reboot-required marker reports system state, not necessarily
     # changes made by this particular sysup invocation.
     summary['reboot_required'] = os.path.exists('/run/reboot-required')
@@ -178,7 +188,10 @@ if action != 'view':
             handle.write('\n')
             handle.flush()
             os.fsync(handle.fileno())
-        os.chmod(tmp, 0o644)
+        # The user's app history must not become readable by other accounts.
+        os.chmod(tmp, 0o600)
+        if os.geteuid() == 0:
+            os.chown(tmp, int(target_uid), -1)
         os.replace(tmp, summary_path)
     finally:
         if os.path.exists(tmp):
@@ -291,6 +304,23 @@ else:
     ):
         count = total[kind]
         print(c(f"  {label:<15}: {count:>5}", tone))
+if 'user_apps' in summary:
+    print(c('─' * 75, '90'))
+    print(c('  KULLANICI PROGRAMLARI', '1;36'))
+    apps = summary['user_apps']
+    if apps is None:
+        print('  Kurulum geçmişi okunamadı; eksik programlar doğrulanamadı.')
+    else:
+        groups = (('removed', 'KALDIRILMIŞ', '1;31'),
+                  ('unrecorded', 'KURULU DEĞİL, ÖNCEKİ KAYIT YOK', '33'),
+                  ('incomplete', 'KURULUM EKSİK', '33'),
+                  ('unavailable', 'KONTROL EDİLEMEDİ', '33'))
+        if not any(apps.get(key) for key, _, _ in groups):
+            print('  Önceden kurulu olup artık bulunmayan program yok.')
+        for key, label, tone in groups:
+            for name in apps.get(key, []):
+                clean_name = str(name).replace('\n', ' ')[:160]
+                print(f'    {c(f"[{label}]", tone)} {clean_name}')
 if 'reboot_required' in summary:
     print('  Yeniden başlatma (APT işareti): ' +
           (c('GEREKLİ', '1;33') if summary['reboot_required']
@@ -644,6 +674,8 @@ PY
 
 finish_run() {
     local rc=0 color=no
+    user_cmd python3 "$ROOT/scripts/sysup-user-apps.py" report \
+        > "$SNAP_DIR/user-apps.json" || warn 'User application inventory unavailable.'
     STAGE='finished'
     if ((CANCEL_REQUESTED)); then
         warn "Cancelled safely at a stage boundary; $FAILED stage(s) failed"
@@ -669,6 +701,33 @@ finish_run() {
     summary_report save_print "$STATE" "$color" || warn 'Final summary unavailable'
     prune_history "$STATE" || warn 'Old sysup logs could not be pruned'
     return "$rc"
+}
+
+update_user_app() {
+    local key="$1" label="$2" host="$3" rc=0
+    shift 3
+    user_cmd python3 "$ROOT/scripts/sysup-user-apps.py" eligible "$key" || rc=$?
+    case "$rc" in
+        0) run_stage "$key" "$label" "$host" update_user_app_installed "$key" "$@" ;;
+        1)
+            STAGE="$key"
+            info "[SKIP] $label: missing or not managed by sysup"
+            event skipped "$label: missing or not managed by sysup"
+            ;;
+        *)
+            STAGE="$key"
+            warn "$label: installation check unavailable; left untouched."
+            event skipped "$label: installation check unavailable"
+            ;;
+    esac
+}
+
+update_user_app_installed() {
+    local key="$1"
+    shift
+    # Recheck after network preflight; a removed tool is never sent to an installer.
+    user_cmd python3 "$ROOT/scripts/sysup-user-apps.py" eligible "$key" || return "$?"
+    user_cmd "$@"
 }
 
 execute_run() {
@@ -729,19 +788,21 @@ execute_run() {
         run_stage rustup 'Rust toolchains' static.rust-lang.org run_rustup
     fi
     ((CANCEL_REQUESTED)) && { finish_run; return $?; }
-    # These installer scripts must never execute as root, even under systemd.
     local item
+    # Never invoke an installer for a removed or externally managed app.
     for item in helix bottom herdr codex; do
         ((CANCEL_REQUESTED)) && { finish_run; return $?; }
         if [[ "$item" == codex ]]; then
-            run_stage "$item" "$item stable release" chatgpt.com user_cmd bash "$ROOT/scripts/install-$item.sh"
+            update_user_app "$item" "$item stable release" chatgpt.com \
+                bash "$ROOT/scripts/install-codex.sh" --update-only
         else
-            run_stage "$item" "$item stable release" api.github.com user_cmd bash "$ROOT/scripts/install-$item.sh"
+            update_user_app "$item" "$item stable release" api.github.com \
+                bash "$ROOT/scripts/install-$item.sh"
         fi
     done
     ((CANCEL_REQUESTED)) && { finish_run; return $?; }
     if [[ -f "$TARGET_HOME/.config/kubuntu-config/sysup-comfyui.json" ]]; then
-        run_stage comfyui 'ComfyUI update' - user_cmd python3 "$ROOT/scripts/sysup-comfyui.py" apply
+        update_user_app comfyui 'ComfyUI update' - python3 "$ROOT/scripts/sysup-comfyui.py" apply
     fi
     ((CANCEL_REQUESTED)) && { finish_run; return $?; }
     if command -v fwupdmgr >/dev/null 2>&1; then
