@@ -130,7 +130,7 @@ def load_history():
         saved = json.loads(path.read_text(encoding='utf-8'))
         for kind in KINDS:
             if not isinstance(saved[kind], list):
-                raise ValueError('Invalid app history.')
+                raise TypeError('Invalid app history.')
             known[kind] = ids(saved[kind])
     # A prior bootstrap snapshot supplies positive evidence, not guesses
     # about items that were never installed on this workstation.
