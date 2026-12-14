@@ -410,10 +410,22 @@ labeled unavailable, not misreported as zero updates. Ubuntu's
 `/run/reboot-required` marker is also checked (it describes system state,
 not necessarily updates from that run). The firmware stage remains report-only.
 
-The latest `summary.json` is **replaced**, not appended to: only changed
-packages and their old/new versions are saved, never the complete package
-inventories. Intermediate inventories are private temporary files removed at
-the end. `events.jsonl` retains up to 20 runs; at most 10 sysup transaction
+The **KULLANICI PROGRAMLARI** summary section lists applications that were
+previously observed but are no longer installed. It covers user Flatpak apps
+(not runtimes), manually installed APT packages, Snap apps, and the CLI tools
+managed by this repo. A prior local bootstrap version report, if present,
+supplies evidence about previously installed components. With no prior record,
+an absent repo-listed Flatpak or CLI is labeled **KURULU DEĞİL, ÖNCEKİ KAYIT YOK**,
+not assumed removed. Unavailable inventories are not treated as removals.
+An enrolled ComfyUI checkout that is missing is also reported. Flatpaks,
+Snaps and APT retain normal package-manager upgrade behavior; sysup doesn't
+explicitly reinstall a missing app. Standalone installer stages run only for
+installed, managed tools. Explicit bootstrap still installs requested software.
+
+The latest `summary.json` is **replaced**, not appended to. The before/after
+version inventories are private temporary files removed at the end; the
+persistent user-app history contains only identifiers, not versions or paths,
+and is kept in the desktop user's local state with mode 0600. `events.jsonl` retains up to 20 runs; at most 10 sysup transaction
 logs are kept. Other applications' logs are untouched. After a repository
 `git pull`, update the installed `sysup` executable without rerunning the
 entire bootstrap:

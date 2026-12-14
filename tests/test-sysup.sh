@@ -11,15 +11,23 @@ SYSUP="${TEST_SYSUP:-$(cd -- "$(dirname -- "$0")/.." && pwd)/scripts/sysup}"
 REPORT="$(dirname -- "$SYSUP")/sysup-report.py"
 WORK="$(mktemp -d)"
 trap 'rm -rf -- "$WORK"' EXIT
-mkdir -p "$WORK/bin" "$WORK/home/.local/state/kubuntu-config" "$WORK/repo/scripts"
+mkdir -p "$WORK/bin" "$WORK/home/.local/state/kubuntu-config" "$WORK/repo/scripts" \
+  "$WORK/repo/packages" "$WORK/home/.local/bin" "$WORK/home/.codex/packages/standalone/test"
+printf 'com.example.App\tFixture\n' > "$WORK/repo/packages/flatpak.tsv"
+printf '#!/bin/sh\nprintf "codex 1.0\\n"\n' > "$WORK/home/.codex/packages/standalone/test/codex"
+chmod +x "$WORK/home/.codex/packages/standalone/test/codex"
+ln -s "$WORK/home/.codex/packages/standalone/test/codex" "$WORK/home/.local/bin/codex"
 touch "$WORK/repo/bootstrap.sh" "$WORK/home/.local/state/kubuntu-config/bootstrap.lock"
-cp -- "$REPORT" "$WORK/repo/scripts/sysup-report.py"
+cp -- "$REPORT" "$(dirname -- "$SYSUP")/sysup-user-apps.py" "$WORK/repo/scripts/"
 for name in helix bottom herdr codex; do
   printf '#!/usr/bin/env bash\nprintf "install-%%s\\n" "%s" >> "$MOCK_TRACE"\n' "$name" > "$WORK/repo/scripts/install-$name.sh"
 done
 cat > "$WORK/bin/getent" <<'STUB'
 #!/usr/bin/env bash
-if [[ "$1" == ahosts ]]; then exit 0; fi
+case "$1" in
+  ahosts) exit 0 ;;
+  passwd) printf 'tester:x:%s:1000::%s:/bin/bash\n' "$2" "$HOME"; exit 0 ;;
+esac
 exec /usr/bin/getent "$@"
 STUB
 cat > "$WORK/bin/sudo" <<'STUB'
@@ -42,13 +50,22 @@ fi
 STUB
 cat > "$WORK/bin/dpkg-query" <<'STUB'
 #!/usr/bin/env bash
-printf 'ii \tfixture-apt\t1\n'
+if [[ "$*" == *Version* ]]; then
+  printf 'ii \tfixture-apt\t1\n'
+else
+  printf 'ii \tfixture-apt\n'
+fi
+STUB
+cat > "$WORK/bin/apt-mark" <<'STUB'
+#!/usr/bin/env bash
+printf 'fixture-apt\n'
 STUB
 cat > "$WORK/bin/flatpak" <<'STUB'
 #!/usr/bin/env bash
 set -eu
 if [[ "$1" == list ]]; then
     case "$*" in
+        'list --user --app --columns=application:full') printf 'org.example.App\n'; exit 0 ;;
         'list --user --app --columns=ref:full,version:full,active:full') kind=app ;;
         'list --user --runtime --all --columns=ref:full,version:full,active:full') kind=runtime ;;
         # Realistic output for the old query; the old parser drops both refs.
@@ -87,7 +104,11 @@ touch "$MOCK_TRACE.flatpak-updated"
 STUB
 cat > "$WORK/bin/snap" <<'STUB'
 #!/usr/bin/env bash
-echo snap >> "$MOCK_TRACE"
+if [[ "$1" == list ]]; then
+  printf 'Name Version Rev Tracking Publisher Notes\n'
+else
+  echo snap >> "$MOCK_TRACE"
+fi
 STUB
 cat > "$WORK/bin/rustup" <<'STUB'
 #!/usr/bin/env bash
@@ -99,7 +120,8 @@ echo firmware >> "$MOCK_TRACE"
 exit 2
 STUB
 chmod +x "$WORK/bin/"*
-export HOME="$WORK/home" PATH="$WORK/bin:$PATH" MOCK_TRACE="$WORK/trace"
+export HOME="$WORK/home" PATH="$WORK/home/.local/bin:$WORK/bin:$PATH" MOCK_TRACE="$WORK/trace"
+export CODEX_HOME="$HOME/.codex"
 
 # A failed independent stage must not stop Snap, Rustup, or installer scripts.
 export MOCK_FLATPAK_FAIL=1
@@ -314,3 +336,5 @@ for counts in ((0, 0, 0), (6, 0, 0), (6, 2, 1)):
 PY
 
 echo '[PASS] sysup Flatpak counts, error isolation, resume, cancellation and readable final summaries (mocked)'
+
+bash "$(dirname -- "$0")/test-sysup-user-apps.sh"
