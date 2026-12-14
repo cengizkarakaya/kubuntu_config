@@ -386,7 +386,7 @@ STUB
 chmod +x "$WORK/bin/systemctl"
 SYSTEM_FIX="$WORK/system/uid-$(id -u)"
 mkdir -p "$SYSTEM_FIX"
-unit="kubuntu-sysup-$(id -u)-20261214T223000Z-123.service"
+unit="kubuntu-sysup-$(id -u)-20261214T223000Z-123-supervised.service"
 printf '{"unit":"%s","mode":"automatic"}\n' "$unit" > "$SYSTEM_FIX/status.json"
 cancel_detached() {
     bash -c 'source "$1"; SYSTEM_STATE_BASE="$2"; cancel_run' _ "$SYSUP" "$WORK/system"
@@ -400,7 +400,11 @@ fi
 if MOCK_UNIT_ACTIVE=0 cancel_detached; then
     echo '[FAIL] Inactive detached unit accepted' >&2; exit 1
 fi
-printf '{"unit":"kubuntu-sysup-0-20261214T223000Z-123.service"}\n' > "$SYSTEM_FIX/status.json"
+printf '{"unit":"%s"}\n' "${unit%-supervised.service}.service" > "$SYSTEM_FIX/status.json"
+: > "$MOCK_TRACE"
+! cancel_detached
+! grep -q '^systemctl kill' "$MOCK_TRACE"
+printf '{"unit":"kubuntu-sysup-0-20261214T223000Z-123-supervised.service"}\n' > "$SYSTEM_FIX/status.json"
 : > "$MOCK_TRACE"
 ! cancel_detached
 test ! -s "$MOCK_TRACE"
