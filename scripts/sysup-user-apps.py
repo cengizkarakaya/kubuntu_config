@@ -81,6 +81,8 @@ def apt_apps():
         if len(status) > 1 and status[1] == 'i':
             installed.add(pkg)
             installed.add(pkg.split(':', 1)[0])
+    if not installed:
+        raise ValueError('Empty dpkg inventory is not a valid Kubuntu state.')
     manual = ids(output('apt-mark', 'showmanual').splitlines())
     return ids(installed), installed & manual
 
