@@ -81,6 +81,34 @@ bash scripts/version-audit.sh
 Firmware is report-only. See the [maintenance reference](docs/workstation-reference.md#reliable-sysup-maintenance-interactive-and-detached)
 and [command guide](docs/commands.md) for recovery, cancellation and logs.
 
+### Optional: manual ComfyUI updates
+
+For a manually managed Git checkout tracking a branch on the official ComfyUI
+origin, enroll the **existing** checkout and its dedicated Python environment
+once. Replace the example paths with the ones used by your ComfyUI launcher:
+
+```bash
+sysup comfyui configure "$HOME/ComfyUI" "$HOME/ComfyUI/.venv"
+sysup comfyui status
+# Close ComfyUI before running:
+sysup comfyui apply
+```
+
+The standalone command manages only ComfyUI. Normal `sysup apply` and `sysup auto`
+also pick up the enrolled installation, running it as the desktop user. The
+registration stays in the user's local configuration, not in the repository.
+Remove `~/.config/kubuntu-config/sysup-comfyui.json` to opt out.
+
+The updater keeps the current tracked branch, requires a fast-forward, and does
+not stash local changes or update models, workflows, custom nodes, or the
+driver. It installs the incoming core requirements into the selected environment
+using wheels, with existing PyTorch/CUDA packages pinned. If requirements or
+`pip check` fail, the Git checkout is not advanced; pip may already have changed
+some packages in that environment. An already-running ComfyUI instance is not
+stopped. Managed installations (including Stability Matrix, containers, and
+detached release checkouts) are not supported by this updater.
+
+
 ## Documentation
 
 | Area | Guide |
