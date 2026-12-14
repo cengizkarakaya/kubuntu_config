@@ -34,6 +34,24 @@ not be confused with installation of the applications themselves.
 
 Full installer guide: `docs/ros2-gui-launchers.md`.
 
+## Draw.io in Engineering
+
+Draw.io is installed from the community Flathub package by regular bootstrap.
+On an existing workstation, install just this app and add its exported desktop
+entry to your existing top-level **Engineering** group:
+
+```bash
+flatpak install --user flathub com.jgraph.drawio.desktop
+python3 scripts/install-drawio-launcher.py --check
+python3 scripts/install-drawio-launcher.py --install
+kbuildsycoca6 --noincremental
+```
+
+The optional menu step backs up the user menu, keeps nested groups, and does not
+create a separate launcher. If the live menu has no matching Engineering group,
+no changes are made. In KDE Menu Editor, you can move the entry from **Graphics**
+to **Engineering** and save. Personal menu files are not tracked in this repo.
+
 ## Portable private snapshots
 
 Capture with `bash scripts/menu-backup.sh --capture`, then prepare a separate
