@@ -25,7 +25,7 @@ SNAP_DIR=""
 
 usage() {
     cat <<'HELP'
-Usage: sysup [check|apply|auto|resume [--auto]|status|summary|logs|doctor|cancel]
+Usage: sysup [check|apply|auto|resume [--auto]|status|summary|logs|doctor|cancel|comfyui]
   check         read-only pending updates
   apply         interactive update (default); terminal must remain open
   auto          detached, noninteractive systemd service
@@ -36,6 +36,7 @@ Usage: sysup [check|apply|auto|resume [--auto]|status|summary|logs|doctor|cancel
   logs          latest interactive log and detached service journal
   doctor        read-only package manager / DNS diagnostics
   cancel        request cancellation AFTER the currently running stage
+  comfyui       status, configure CHECKOUT PYTHON_ENV, or apply (ComfyUI only)
 The automatic service is detached and survives closing Alacritty. Neither
 cancel nor timeout forcibly kills an active apt/dpkg transaction.
 HELP
@@ -739,6 +740,10 @@ execute_run() {
         fi
     done
     ((CANCEL_REQUESTED)) && { finish_run; return $?; }
+    if [[ -f "$TARGET_HOME/.config/kubuntu-config/sysup-comfyui.json" ]]; then
+        run_stage comfyui 'ComfyUI update' - user_cmd python3 "$ROOT/scripts/sysup-comfyui.py" apply
+    fi
+    ((CANCEL_REQUESTED)) && { finish_run; return $?; }
     if command -v fwupdmgr >/dev/null 2>&1; then
         run_stage firmware 'Firmware check (report only)' - firmware_report
     fi
@@ -880,6 +885,10 @@ main() {
       summary) show_summary ;;
       logs) show_logs ;;
       cancel) cancel_run ;;
+      comfyui)
+        shift
+        python3 "$ROOT/scripts/sysup-comfyui.py" "${@:-status}"
+        ;;
       apply|--apply|auto|--automatic|resume)
         ((EUID != 0)) || { error 'Invoke as normal desktop user, never sudo sysup'; return 2; }
         [[ -f "$ROOT/bootstrap.sh" ]] || { error "Repository not found: $ROOT"; return 2; }
