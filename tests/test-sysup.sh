@@ -32,8 +32,26 @@ exec /usr/bin/getent "$@"
 STUB
 cat > "$WORK/bin/sudo" <<'STUB'
 #!/usr/bin/env bash
+if [[ "$*" == '-n -v' ]]; then
+    printf 'sudo-renew\n' >> "$MOCK_TRACE"
+    exit "${MOCK_SUDO_RENEW_FAIL:-0}"
+fi
 [[ "${1:-}" != -n ]] || shift
 exec "$@"
+STUB
+cat > "$WORK/bin/find" <<'STUB'
+#!/usr/bin/env bash
+set -eu
+if [[ "${1:-}" != -P || "${2:-}" != /etc ]]; then
+    exec /usr/bin/find "$@"
+fi
+[[ "${MOCK_CONFFILES:-0}" == 1 ]] || exit 0
+printf '%s\0%s\0' /etc/unchanged.dpkg-dist old
+if [[ -f "$MOCK_TRACE.apt-installed" ]]; then
+    printf '%s\0%s\0' /etc/replaced.dpkg-dist changed /etc/new.dpkg-dist new
+else
+    printf '%s\0%s\0' /etc/replaced.dpkg-dist old
+fi
 STUB
 cat > "$WORK/bin/dpkg" <<'STUB'
 #!/usr/bin/env bash
@@ -63,6 +81,9 @@ if [[ "$*" == *--download-only* && "${MOCK_APT_DOWNLOAD_FAIL:-0}" == 1 ]]; then
     echo 'E: Failed to fetch https://user:private@example.invalid/pool/libc6-dbg_2.44-1ubuntu2.2_amd64.deb Connection reset by peer'
     echo 'E: Unable to fetch some archives'
     exit 100
+fi
+if [[ "$*" == *--no-download* ]]; then
+    touch "$MOCK_TRACE.apt-installed"
 fi
 STUB
 cat > "$WORK/bin/dpkg-query" <<'STUB'
@@ -141,7 +162,7 @@ export HOME="$WORK/home" PATH="$WORK/home/.local/bin:$WORK/bin:$PATH" MOCK_TRACE
 export CODEX_HOME="$HOME/.codex"
 
 # A failed independent stage must not stop Snap, Rustup, or installer scripts.
-export MOCK_FLATPAK_FAIL=1
+export MOCK_FLATPAK_FAIL=1 MOCK_CONFFILES=1
 if bash "$SYSUP" __execute interactive "$WORK/repo" "$(id -u)" 0 '' 'test-failed'; then
     echo 'expected independent Flatpak failure' >&2; exit 1
 fi
@@ -158,11 +179,16 @@ assert data['status'] == 'failed', data
 assert data['counts']['failed'] >= 1, data
 assert any(x['key'] == 'flatpak' and x['outcome'] == 'failed' for x in data['stages'])
 assert any(x['key'] == 'codex' and x['outcome'] == 'success' for x in data['stages'])
+assert data['apt_conffiles'] == {'status': 'ok', 'count': 2,
+                                'paths': ['/etc/new.dpkg-dist', '/etc/replaced.dpkg-dist']}, data
 PY
 bash "$SYSUP" summary > "$WORK/summary.out"
 grep -q 'SİSTEM GÜNCELLEME ÖZETİ' "$WORK/summary.out"
 grep -q 'Flatpak updates' "$WORK/summary.out"
 grep -q 'HATALARLA TAMAMLANDI' "$WORK/summary.out"
+grep -Fq '/etc/new.dpkg-dist' "$WORK/summary.out"
+! grep -Fq '/etc/unchanged.dpkg-dist' "$WORK/summary.out"
+export MOCK_CONFFILES=0
 if grep -q $'\033' "$WORK/summary.out"; then
     echo 'Unexpected ANSI in a non-TTY summary' >&2; exit 1
 fi
@@ -371,6 +397,95 @@ with open(Path(work) / 'group.out', 'w+', encoding='utf-8') as log:
 PY
 grep -F 'apt-finished' "$MOCK_TRACE"
 grep -F 'APT continued writing after cancellation request' "$WORK/group.out"
+
+# Keepalive and tty behavior: use a real pseudo-terminal with tostop enabled.
+# Accelerate just the fixed test copy's interval; real sudo is never invoked.
+python3 - "$SYSUP" "$WORK/repo" "$WORK" <<'PY'
+import errno
+import json
+import os
+import pty
+import select
+import signal
+import sys
+import termios
+import time
+from pathlib import Path
+
+sysup, repo, work = sys.argv[1:]
+trace = Path(os.environ['MOCK_TRACE'])
+release = trace.with_name(trace.name + '.release')
+state = Path(os.environ['HOME']) / '.local/state/kubuntu-config'
+root = Path(work)
+fast = root / 'sysup-fast-renewal'
+source = Path(sysup).read_text()
+assert source.count('worker.wait(timeout=120)') == 1
+fast.write_text(source.replace('worker.wait(timeout=120)', 'worker.wait(timeout=0.12)'))
+
+for fail in (0, 1):
+    trace.write_text('')
+    release.unlink(missing_ok=True)
+    env = dict(os.environ, MOCK_APT_GATE='1', MOCK_APT_SLEEP='0',
+               MOCK_SUDO_RENEW_FAIL=str(fail))
+    argv = ['bash', '-c',
+            'source "$1"; SELF="$1"; locked_execute interactive "$2" "$(id -u)" 0 "" test-pty',
+            'test', str(fast), repo]
+    pid, tty = pty.fork()
+    if pid == 0:
+        attrs = termios.tcgetattr(1)
+        attrs[3] |= termios.TOSTOP
+        termios.tcsetattr(1, termios.TCSANOW, attrs)
+        os.execvpe('bash', argv, env)
+
+    captured = bytearray()
+    def read_until(condition, seconds=10):
+        limit = time.monotonic() + seconds
+        while time.monotonic() < limit:
+            if condition():
+                return
+            if select.select([tty], [], [], 0.03)[0]:
+                try:
+                    data = os.read(tty, 16384)
+                except OSError as exc:
+                    if exc.errno == errno.EIO and condition():
+                        return
+                    raise
+                captured.extend(data)
+        raise AssertionError(bytes(captured).decode(errors='replace'))
+
+    reaped = False
+    try:
+        read_until(lambda: 'apt-ready' in trace.read_text() and 'sudo-renew' in trace.read_text())
+        if fail:
+            read_until(lambda: b'Sudo authorization could not be renewed' in captured)
+        os.killpg(pid, signal.SIGINT)
+        read_until(lambda: (state / 'status.json').is_file() and
+                   json.loads((state / 'status.json').read_text())['status'] == 'cancel_requested')
+        os.killpg(pid, signal.SIGINT)
+        read_until(lambda: b'Cancellation already requested' in captured)
+        release.touch()
+        read_until(lambda: b'APT continued writing after cancellation request' in captured)
+        # Reading after the last application output lets the PTY drain
+        # before waitpid so completion cannot block on a full pipe.
+        read_until(lambda: 'SİSTEM GÜNCELLEME ÖZETİ'.encode() in captured)
+        _, status = os.waitpid(pid, 0)
+        reaped = True
+        assert os.waitstatus_to_exitcode(status) == 130, captured
+        assert 'apt-finished' in trace.read_text()
+        assert 'apt-interrupted' not in trace.read_text()
+        if fail:
+            assert trace.read_text().count('sudo-renew') == 1
+    finally:
+        release.touch()
+        if not reaped:
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+            os.waitpid(pid, 0)
+        os.close(tty)
+print('[PASS] sudo keepalive, repeated Ctrl+C and stty tostop on a real PTY')
+PY
 
 # Detached cancel routes SIGUSR1 only to the active, caller-owned unit's main
 # supervisor. Merely storing a PID or the name of a different unit is not enough.

@@ -20,7 +20,7 @@ cat > "$scratch/bin/package-fixture" <<'EOF'
 #!/usr/bin/env bash
 set -eu
 case "${0##*/}" in
-  dpkg|apt-get|fwupdmgr|rustup) : ;;
+  dpkg|apt-get|find|fwupdmgr|rustup) : ;;
   sudo) [[ "${1:-}" != -n ]] || shift; exec "$@" ;;
   apt-mark) cat "$FIXTURE/manual" ;;
   dpkg-query) cat "$FIXTURE/apt" ;;
@@ -49,7 +49,7 @@ case "${0##*/}" in
 esac
 EOF
 chmod +x "$scratch/bin/package-fixture"
-for cmd in dpkg apt-get sudo apt-mark dpkg-query getent flatpak snap fwupdmgr rustup; do
+for cmd in dpkg apt-get sudo apt-mark dpkg-query getent flatpak snap find fwupdmgr rustup; do
   ln -s package-fixture "$scratch/bin/$cmd"
 done
 for name in helix bottom herdr codex comfyui; do

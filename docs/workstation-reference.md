@@ -416,10 +416,15 @@ exits, and package commands do not receive the terminal interrupt.
 `sysup cancel` sends the same request to a running detached supervisor.
 Refresh APT metadata on every resume, while keeping completed upgrade
 checkpoints; a failed refresh blocks APT downloads and installation.
-The interactive APT preview still uses cached metadata. The worker never
-prompts for a sudo password mid-run: if authorization has expired, that
-privileged stage fails visibly. Package configuration uses dpkg's default
-choice or keeps existing configuration files if no default is defined.
+The interactive APT preview still uses cached metadata. After confirmation,
+sysup authenticates once and renews the existing sudo credentials every two
+minutes during the run, without prompting or changing sudoers. A failed
+renewal is reported and never falls back to an unattended password prompt.
+Package configuration uses dpkg's default choice or keeps existing files.
+The private summary lists new or changed `.dpkg-dist` files found under
+`/etc` on its filesystem during the APT install, without reading their
+contents or replacing current configuration files. A repeated Ctrl+C
+confirms the pending cancellation and never forces a package interruption.
 
 The **KULLANICI PROGRAMLARI** summary section lists applications that were
 previously observed but are no longer installed. It covers user Flatpak apps
