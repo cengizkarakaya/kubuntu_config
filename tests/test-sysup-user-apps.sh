@@ -90,7 +90,7 @@ grep -F '[KURULU DEĞİL, ÖNCEKİ KAYIT YOK] CLI: Herdr' "$scratch/first"
 
 rm "$HOME/.local/bin/hx" "$HOME/.local/bin/codex"
 : > "$FIXTURE/installer-calls"
-: > "$FIXTURE/apt"
+printf 'ii \tbase-files\n' > "$FIXTURE/apt"
 : > "$FIXTURE/manual"
 : > "$FIXTURE/flatpak"
 : > "$FIXTURE/snap-fail"
@@ -103,10 +103,13 @@ grep -F '[KONTROL EDİLEMEDİ] Snap' "$scratch/second"
 ! grep -F '[KALDIRILMIŞ] Snap:' "$scratch/second"
 
 rm "$FIXTURE/snap-fail"
+: > "$FIXTURE/apt"
 printf 'No snaps are installed yet.\n' > "$FIXTURE/snap"
 printf 'com.jgraph.drawio.desktop\n' > "$FIXTURE/flatpak"
 run_sysup '20261214T220200Z-1' > "$scratch/third"
 grep -F '[KALDIRILMIŞ] Snap: fixture-app' "$scratch/third"
+grep -F '[KONTROL EDİLEMEDİ] APT' "$scratch/third"
+! grep -F '[KALDIRILMIŞ] APT:' "$scratch/third"
 ! grep -F '[KALDIRILMIŞ] Flatpak: com.jgraph.drawio.desktop' "$scratch/third"
 bash "$scratch/repo/scripts/sysup" summary | grep -F '[KALDIRILMIŞ] CLI: Helix'
 bash "$root/scripts/install-codex.sh" --update-only | grep -F '[SKIP] Codex is not installed'
