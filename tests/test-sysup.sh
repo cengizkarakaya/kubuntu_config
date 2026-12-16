@@ -19,6 +19,7 @@ chmod +x "$WORK/home/.codex/packages/standalone/test/codex"
 ln -s "$WORK/home/.codex/packages/standalone/test/codex" "$WORK/home/.local/bin/codex"
 touch "$WORK/repo/bootstrap.sh" "$WORK/home/.local/state/kubuntu-config/bootstrap.lock"
 cp -- "$REPORT" "$(dirname -- "$SYSUP")/sysup-user-apps.py" "$WORK/repo/scripts/"
+cp -- "$(dirname -- "$SYSUP")/sysup-wmm.py" "$WORK/repo/scripts/"
 for name in helix bottom herdr codex; do
   printf '#!/usr/bin/env bash\nprintf "install-%%s\\n" "%s" >> "$MOCK_TRACE"\n' "$name" > "$WORK/repo/scripts/install-$name.sh"
 done

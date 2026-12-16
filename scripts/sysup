@@ -964,6 +964,12 @@ execute_run() {
         fi
     done
     ((CANCEL_REQUESTED)) && { finish_run; return $?; }
+    if [[ "$MODE" == interactive ]]; then
+        run_stage wmm 'WMM stable release' - user_cmd python3 "$ROOT/scripts/sysup-wmm.py"
+    else
+        info '[SKIP] WMM update requires interactive KDE session; run sysup normally.'
+    fi
+    ((CANCEL_REQUESTED)) && { finish_run; return $?; }
     if [[ -f "$TARGET_HOME/.config/kubuntu-config/sysup-comfyui.json" ]]; then
         update_user_app comfyui 'ComfyUI update' github.com python3 "$ROOT/scripts/sysup-comfyui.py" apply
     fi

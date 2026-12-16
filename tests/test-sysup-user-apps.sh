@@ -11,7 +11,7 @@ mkdir -p "$HOME/.local/bin" "$HOME/.local/state/kubuntu-config" "$HOME/.config/k
 export PATH="$scratch/bin:/usr/bin:/bin"
 export CODEX_HOME="$HOME/.codex"
 : > "$scratch/repo/bootstrap.sh"
-for script in sysup sysup-user-apps.py sysup-report.py; do
+for script in sysup sysup-user-apps.py sysup-report.py sysup-wmm.py; do
   ln -s "$root/scripts/$script" "$scratch/repo/scripts/$script"
 done
 # The report's own location points at the real repo fixture in this test.
