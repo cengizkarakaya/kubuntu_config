@@ -66,7 +66,7 @@ def main():
         checkout = Path(temp) / 'source'
         run('git', 'clone', '--quiet', '--depth', '1', '--branch', tag, '--', UPSTREAM, str(checkout))
         changelog = (checkout / 'CHANGELOG.md').read_text(encoding='utf-8')
-        match = re.search(r'^# (v[0-9]+\.[0-9]+\.[0-9]+)(?:\s|$)', changelog, re.M)
+        match = re.search(r'^# (v[0-9]+\.[0-9]+\.[0-9]+)(?:\s|$)', changelog, re.MULTILINE)
         if not match or match.group(1) != tag:
             raise ValueError('Release tag and changelog disagree')
         if installed() != current:
