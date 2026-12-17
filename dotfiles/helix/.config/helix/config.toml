@@ -44,7 +44,8 @@ left = [
     "spinner",
     "file-name",
     "read-only-indicator",
-    "file-modification-indicator"
+    "file-modification-indicator",
+    "version-control"
 ]
 
 center = []
