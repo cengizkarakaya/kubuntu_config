@@ -162,6 +162,13 @@ chmod +x "$WORK/bin/"*
 export HOME="$WORK/home" PATH="$WORK/home/.local/bin:$WORK/bin:$PATH" MOCK_TRACE="$WORK/trace"
 export CODEX_HOME="$HOME/.codex"
 
+# Enrolled, busy ComfyUI must be skipped without checkpointing or failure.
+mkdir -p "$HOME/.config/kubuntu-config" "$HOME/ComfyUI/.venv/bin"
+touch "$HOME/ComfyUI/main.py"
+ln -s "$(command -v python3)" "$HOME/ComfyUI/.venv/bin/python"
+printf '{"repo":"%s/ComfyUI","env":"%s/ComfyUI/.venv"}\n' "$HOME" "$HOME" > "$HOME/.config/kubuntu-config/sysup-comfyui.json"
+printf 'raise SystemExit(75)\n' > "$WORK/repo/scripts/sysup-comfyui.py"
+
 # A failed independent stage must not stop Snap, Rustup, or installer scripts.
 export MOCK_FLATPAK_FAIL=1 MOCK_CONFFILES=1
 if bash "$SYSUP" __execute interactive "$WORK/repo" "$(id -u)" 0 '' 'test-failed'; then
@@ -180,6 +187,9 @@ assert data['status'] == 'failed', data
 assert data['counts']['failed'] >= 1, data
 assert any(x['key'] == 'flatpak' and x['outcome'] == 'failed' for x in data['stages'])
 assert any(x['key'] == 'codex' and x['outcome'] == 'success' for x in data['stages'])
+comfy = [x for x in data['stages'] if x['key'] == 'comfyui']
+assert len(comfy) == 1 and comfy[0]['outcome'] == 'skipped', comfy
+assert 'running or busy' in comfy[0]['reason'], comfy
 assert data['apt_conffiles'] == {'status': 'ok', 'count': 2,
                                 'paths': ['/etc/new.dpkg-dist', '/etc/replaced.dpkg-dist']}, data
 PY
@@ -215,6 +225,9 @@ data=json.load(open(sys.argv[1], encoding='utf-8'))
 assert data['status'] == 'completed', data
 assert data['counts']['failed'] == 0, data
 assert data['counts']['skipped'] >= 2, data
+comfy = [x for x in data['stages'] if x['key'] == 'comfyui']
+assert len(comfy) == 1 and comfy[0]['outcome'] == 'skipped', comfy
+assert 'running or busy' in comfy[0]['reason'], comfy
 assert any(x['key'] == 'flatpak' and x['outcome'] == 'success' for x in data['stages'])
 row = data['updates']['flatpak']
 assert row['status'] == 'ok' and row['checked'] == 5, row
@@ -229,6 +242,8 @@ for change in row['changes']:
     if change['kind'] == 'updated':
         assert '[rev ' in change['before'] and '[rev ' in change['after'], change
 PY
+
+rm -- "$HOME/.config/kubuntu-config/sysup-comfyui.json"
 
 # Empty output is a verified empty inventory; malformed output and CLI
 # failures must not look like zero changes.
