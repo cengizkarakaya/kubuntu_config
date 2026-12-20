@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 ROOT="$(cd -- "$(dirname -- "$0")/.." && pwd)"
+python3 -B "$ROOT/tests/test-diskler.py"
 temp="$(mktemp -d)"
 trap 'rm -rf -- "$temp"' EXIT
 export HOME="$temp/home"
