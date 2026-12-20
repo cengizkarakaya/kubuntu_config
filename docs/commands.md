@@ -40,3 +40,16 @@ The full option syntax and prerequisites are in the
 [Conda guide](../conda/README.md), [inventory guide](../inventory/README.md)
 and [backup guide](backup-and-recovery.md). Never run an apply command merely
 because it appears in this index. Internal helpers are not user-facing entry points.
+
+## Physical disk summary
+
+After updating the checkout, run `bash scripts/setup-shell.sh` and open a new
+Bash terminal. Run `diskler` from any directory. The alias lives in the managed
+shell additions rather than in a new line of personal `.bashrc`.
+
+The heading gives the physical disk capacity. The bar and available space are
+per mounted user filesystem, not the whole drive. Blue headings identify disks;
+green, yellow and red mark increasing usage. EFI and known recovery partitions
+are hidden. An unmounted partition is listed without a free-space estimate.
+USB storage is discovered on each run. The tool neither mounts nor modifies
+disks. Use `diskler --color=never` for plain output.
