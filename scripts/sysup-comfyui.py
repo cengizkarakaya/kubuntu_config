@@ -94,12 +94,19 @@ def is_running(repo):
     return False
 
 
+class ComfyBusy(Exception):
+    """A running launcher or update prevents maintenance."""
+
+
 def update(repo, python):
     # Shared by the full sysup worker and the stand-alone command.
     with CONFIG.with_suffix(".lock").open("a", encoding="utf-8") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise ComfyBusy("ComfyUI launcher or updater holds the maintenance lock.") from exc
         if is_running(repo):
-            raise ValueError("Close ComfyUI before updating; no process was stopped.")
+            raise ComfyBusy("Close ComfyUI before updating; no process was stopped.")
         before, ref = checkout_state(repo)
         git(repo, "fetch", "--no-tags", "origin", ref, capture=False)
         target = git(repo, "rev-parse", "--verify", "FETCH_HEAD^{commit}").strip()
@@ -162,6 +169,9 @@ def main():
         else:
             update(repo, python)
         return 0
+    except ComfyBusy as exc:
+        print(f"[SKIP] ComfyUI: {exc}")
+        return 75
     except (ValueError, KeyError, TypeError, OSError, subprocess.CalledProcessError) as exc:
         if isinstance(exc, subprocess.CalledProcessError):
             print(f"[FAIL] ComfyUI command failed (exit {exc.returncode}); see details above.", file=sys.stderr)

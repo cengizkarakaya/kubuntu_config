@@ -105,9 +105,25 @@ driver. It installs the incoming core requirements into the selected environment
 using wheels, with existing PyTorch/CUDA packages pinned. If requirements or
 `pip check` fail, the Git checkout is not advanced; pip may already have changed
 some packages in that environment. An already-running ComfyUI instance is not
-stopped. Managed installations (including Stability Matrix, containers, and
+stopped: the full update reports it as skipped; the standalone command returns
+exit 75 (retry after closing ComfyUI). Managed installations (including Stability Matrix, containers, and
 detached release checkouts) are not supported by this updater.
 
+
+### Optional: ComfyUI desktop launcher
+
+`bash scripts/comf` starts the default manual checkout (`~/ComfyUI/.venv`)
+with a dedicated Brave profile. Closing its window waits for the running and
+pending queue to empty before stopping the backend; an unreadable queue keeps
+it running. Ctrl+C explicitly interrupts the session and can cancel work.
+The launcher and updater share a lock; unrelated servers are not stopped.
+For normal window-close cleanup, leave the launcher terminal running. Other
+clients must not submit new jobs after the window is closed.
+
+To use `comf` as a command, first back up any existing `~/.local/bin/comf`, then
+copy the script with `install -m 755 scripts/comf ~/.local/bin/comf`.
+This is opt-in; bootstrap does not replace an existing launcher. `comf check`
+checks the upstream branches without installing updates.
 
 ## Documentation
 

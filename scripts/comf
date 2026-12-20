@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+ROOT="$HOME/ComfyUI"
+PY="$ROOT/.venv/bin/python"
+URL="http://127.0.0.1:8188/"
+LOG="$ROOT/.logs/comf.log"
+PROFILE="$HOME/.local/share/comfyui-brave"
+LOCK="$HOME/.config/kubuntu-config/sysup-comfyui.lock"
+
+check_repo() {
+    local name="$1" folder="$2" branch local_sha remote_sha
+    printf '\n=== %s ===\n' "$name"
+    if [[ ! -d "$folder/.git" ]]; then
+        echo "Git deposu bulunamadı."
+        return 1
+    fi
+    branch=$(git -C "$folder" symbolic-ref --short HEAD) || return 1
+    local_sha=$(git -C "$folder" rev-parse HEAD) || return 1
+    if ! remote_sha=$(GIT_TERMINAL_PROMPT=0 timeout 12s git -C "$folder" ls-remote --exit-code origin "refs/heads/$branch" 2>/dev/null); then
+        echo "Uzak depo kontrol edilemedi."
+        return 1
+    fi
+    remote_sha=${remote_sha%%$'\t'*}
+    if [[ "$local_sha" == "$remote_sha" ]]; then
+        echo "GÜNCEL: $branch"
+    else
+        printf 'YENİ KOD VAR veya yerel dal farklı: %s\nKurulu: %.12s\nUzak:   %.12s\n' "$branch" "$local_sha" "$remote_sha"
+    fi
+}
+
+if [[ "${1:-}" == check && $# == 1 ]]; then
+    result=0
+    check_repo "ComfyUI Nightly" "$ROOT" || result=1
+    check_repo "rgthree-comfy" "$ROOT/custom_nodes/rgthree-comfy" || result=1
+    check_repo "KJNodes" "$ROOT/custom_nodes/ComfyUI-KJNodes" || result=1
+    exit "$result"
+fi
+if (( $# > 0 )); then
+    echo "Kullanım: comf | comf check"
+    exit 2
+fi
+[[ -x "$PY" && -f "$ROOT/main.py" ]] || { echo "HATA: ComfyUI kurulumu bulunamadı."; exit 1; }
+for tool in brave-browser curl ss flock; do
+    command -v "$tool" >/dev/null || { echo "HATA: $tool bulunamadı."; exit 1; }
+done
+
+cd "$ROOT"
+mkdir -p .logs "$(dirname "$LOCK")" "$PROFILE"
+exec 9>>"$LOCK"
+flock -n 9 || { echo "ComfyUI zaten başlatılmış veya güncelleniyor."; exit 75; }
+ready() {
+    curl --noproxy '*' -fsS --max-time 2 "${URL}system_stats" >/dev/null 2>&1
+}
+if ready || [[ -n "$(ss -ltnH 'sport = :8188')" ]]; then
+    echo "HATA: 8188 portu kullanımda; mevcut süreç durdurulmadı."
+    exit 1
+fi
+
+pid=""
+browser_pid=""
+cleanup() {
+    local rc=$?
+    trap - EXIT HUP INT TERM
+    if [[ -n "$browser_pid" ]]; then
+        kill -TERM "$browser_pid" 2>/dev/null || true
+        wait "$browser_pid" 2>/dev/null || true
+    fi
+    if [[ -n "$pid" ]]; then
+        echo "ComfyUI backend kapatılıyor..."
+        kill -TERM "$pid" 2>/dev/null || true
+        wait "$pid" 2>/dev/null || true
+        echo "ComfyUI kapatıldı."
+    fi
+    exit "$rc"
+}
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+echo "ComfyUI Nightly başlatılıyor..."
+"$PY" main.py --listen 127.0.0.1 --port 8188 --enable-manager >>"$LOG" 2>&1 < /dev/null 9>&- &
+pid=$!
+for ((i=0; i<90; i++)); do
+    if ! kill -0 "$pid" 2>/dev/null; then
+        echo "HATA: ComfyUI başlatılamadı."
+        tail -n 30 "$LOG"
+        exit 1
+    fi
+    if ready; then break; fi
+    sleep 1
+done
+ready || { echo "HATA: ComfyUI hazır değil. Günlük: $LOG"; exit 1; }
+
+echo "ComfyUI hazır. Arayüz açılıyor..."
+brave-browser --user-data-dir="$PROFILE" --no-first-run --disable-background-mode --start-maximized --app="$URL" >/dev/null 2>&1 9>&- &
+browser_pid=$!
+browser_rc=0
+wait "$browser_pid" || browser_rc=$?
+browser_pid=""
+
+# Fail closed: never interpret a network/JSON error as an empty queue.
+queue_empty() {
+    curl --noproxy '*' -fsS --max-time 3 "${URL}queue" 2>/dev/null |
+        "$PY" -I -c 'import json, sys
+try:
+    data = json.load(sys.stdin)
+    queues = [data["queue_running"], data["queue_pending"]]
+    sys.exit(0 if all(isinstance(q, list) and not q for q in queues) else 1)
+except (ValueError, KeyError, TypeError):
+    sys.exit(2)' 2>/dev/null
+}
+notified=0
+while kill -0 "$pid" 2>/dev/null && ! queue_empty; do
+    if (( notified == 0 )); then
+        echo "Kuyruk dolu veya doğrulanamadı; backend çalışmaya devam ediyor. Ctrl+C ile zorunlu kapatma yapabilirsiniz."
+        notified=1
+    fi
+    sleep 2
+done
+exit "$browser_rc"
