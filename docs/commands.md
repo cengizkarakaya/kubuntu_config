@@ -48,7 +48,7 @@ Bash terminal. Run `diskler` from any directory. The alias lives in the managed
 shell additions rather than in a new line of personal `.bashrc`.
 
 The heading gives the physical disk capacity. The bar and available space are
-per mounted user filesystem, not the whole drive. Blue headings identify disks;
+per mounted user filesystem, not the whole drive. Light cyan headings identify disks;
 green, yellow and red mark increasing usage. EFI and known recovery partitions
 are hidden. An unmounted partition is listed without a free-space estimate.
 USB storage is discovered on each run. The tool neither mounts nor modifies
