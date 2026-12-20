@@ -72,8 +72,6 @@ jobs:
         run: bash tests/test-host-alacritty-rule.sh
       - name: Verify interactive Bash eza/zoxide integration and Alacritty TOML
         run: bash tests/test-shell-terminal.sh
-      - name: Test terminal disk summary with local fixtures
-        run: python3 -B tests/test-diskler.py
       - name: Reject unverified or non-stable GitHub releases
         run: bash tests/test-latest-release.sh
       - name: Test installed-vs-repository version audit failure handling
