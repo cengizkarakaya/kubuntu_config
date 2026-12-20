@@ -5,6 +5,9 @@ HISTSIZE=10000 HISTFILESIZE=20000 HISTCONTROL=erasedups:ignorespace
 HISTTIMEFORMAT='%F %T '
 shopt -s histappend cmdhist
 alias grep='grep --color=auto'
+if ! type diskler >/dev/null 2>&1; then
+  alias diskler='python3 "$HOME/.config/kubuntu-config/diskler.py"'
+fi
 if command -v eza >/dev/null; then
   alias ls='eza --icons=auto --group-directories-first'
   alias ll='eza -lah --icons=auto --group-directories-first --git'
