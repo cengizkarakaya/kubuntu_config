@@ -99,7 +99,7 @@ def show(devices, color):
         count += 1
         title = clean(disk.get("model")) or clean(disk.get("name")) or "Disk"
         transport = " [USB]" if disk.get("tran") == "usb" else ""
-        print(f"{paint(title + transport, '1;38;2;183;243;255', color)}  {amount(disk.get('size'))} toplam")
+        print(f"{paint(title + transport, '1;38;2;255;231;102', color)}  {amount(disk.get('size'))} toplam")
         found = False
         for label, place, free, percent in volumes(disk, set()):
             found = True
