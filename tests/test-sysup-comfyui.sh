@@ -62,9 +62,17 @@ git -C "$repo" remote set-url origin https://example.invalid/comfyui
 git -C "$repo" remote set-url origin https://github.com/Comfy-Org/ComfyUI.git
 "$py" "$repo/main.py" &
 pid=$!
-if sysup apply; then kill "$pid"; exit 1; fi
+rc=0
+sysup apply || rc=$?
+if [[ "$rc" != 75 ]]; then kill "$pid"; exit 1; fi
 kill "$pid"
 wait "$pid" || true
+(
+    flock -n 9
+    rc=0
+    sysup apply || rc=$?
+    [[ "$rc" == 75 ]]
+) 9>>"$HOME/.config/kubuntu-config/sysup-comfyui.lock"
 [[ $(git -C "$repo" rev-parse HEAD) == "$original" ]]
 sysup apply
 [[ $(git -C "$repo" rev-parse HEAD) == "$updated" ]]
@@ -85,3 +93,57 @@ local_sha=$(git -C "$repo" rev-parse HEAD)
 ! sysup apply
 [[ $(git -C "$repo" rev-parse HEAD) == "$local_sha" ]]
 echo 'PASS: standalone sysup ComfyUI integration'
+
+# Launcher fixture: no actual browser, HTTP server, GPU or network.
+mkdir -p "$HOME/ComfyUI/.venv/bin"
+ln -s "$(command -v python3)" "$HOME/ComfyUI/.venv/bin/python"
+cat > "$HOME/ComfyUI/main.py" <<'PY'
+import os
+import time
+from pathlib import Path
+Path(".fixture-pid").write_text(str(os.getpid()))
+while True:
+    time.sleep(1)
+PY
+cat > "$scratch/bin/ss" <<'SH'
+#!/usr/bin/env bash
+exit 0
+SH
+cat > "$scratch/bin/brave-browser" <<'SH'
+#!/usr/bin/env bash
+set -eu
+[[ " $* " == *" --user-data-dir=$HOME/.local/share/comfyui-brave "* ]]
+touch "$HOME/ComfyUI/.fixture-window-closed"
+SH
+cat > "$scratch/bin/curl" <<'SH'
+#!/usr/bin/env bash
+set -eu
+cd "$HOME/ComfyUI"
+[[ -f .fixture-pid ]] && kill -0 "$(cat .fixture-pid)" || exit 1
+case "${*: -1}" in
+    */system_stats) echo '{}' ;;
+    */queue)
+        [[ -f .fixture-window-closed ]]
+        n=$(cat .fixture-queue-count 2>/dev/null || echo 0)
+        echo "$((n+1))" > .fixture-queue-count
+        case "$n" in
+            0) echo 'invalid JSON' ;;
+            1) echo '{"queue_running":[[0]],"queue_pending":[]}' ;;
+            2) echo '{"queue_running":[],"queue_pending":[[0]]}' ;;
+            *) echo '{"queue_running":[],"queue_pending":[]}' ;;
+        esac
+        ;;
+    *) exit 1 ;;
+esac
+SH
+chmod +x "$scratch/bin/"{ss,brave-browser,curl}
+(
+    flock -n 9
+    rc=0
+    bash "$root/scripts/comf" || rc=$?
+    [[ "$rc" == 75 ]]
+) 9>>"$HOME/.config/kubuntu-config/sysup-comfyui.lock"
+timeout 30s bash "$root/scripts/comf"
+[[ $(cat "$HOME/ComfyUI/.fixture-queue-count") == 4 ]]
+! kill -0 "$(cat "$HOME/ComfyUI/.fixture-pid")" 2>/dev/null
+echo 'PASS: ComfyUI launcher waits for confirmed empty queue'
