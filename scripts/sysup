@@ -131,9 +131,13 @@ if action != 'view':
                 if label.endswith(' already completed'):
                     label = label.removesuffix(' already completed')
                     reason = 'Previously completed'
-                row = {'key': key, 'name': label, 'outcome': 'skipped',
-                       'seconds': 0, 'code': 0, 'reason': reason}
-                stages.append(row)
+                row = pending.pop(key, None)
+                if row is None:
+                    row = {'key': key, 'name': label, 'seconds': 0}
+                    stages.append(row)
+                started = row.pop('started', when)
+                row.update(outcome='skipped', code=0, reason=reason,
+                           seconds=max(0, int((when - started).total_seconds())))
                 continue
             row = pending.pop(key, None)
             if row is None:
@@ -245,6 +249,8 @@ for stage in summary.get('stages', []):
     word, tone = results.get(stage.get('outcome'), ('BİLİNMİYOR', '33'))
     name = str(stage.get('name') or stage.get('key') or '')[:39]
     print(f"  {name:<39} {c(f'{word:<15}', tone)} {stage.get('seconds', 0)} sn")
+    if stage.get('outcome') == 'skipped' and stage.get('key') == 'comfyui' and stage.get('reason'):
+        print('    ' + c('↳ ' + str(stage['reason'])[:96], '33'))
     if stage.get('outcome') == 'failed':
         print('    ' + c('↳ ' + str(stage.get('reason') or ('Exit code ' + str(stage.get('code'))))[:96], '31'))
         for detail in stage.get('fetch_errors', []):
@@ -768,6 +774,9 @@ run_stage() {
         info "[OK] $label ($((SECONDS-started))s)"
         printf '%s\n' "$key" >> "$STATE/completed.txt"
         event stage_ok "$label"
+    elif ((rc == 75)) && [[ "$key" == comfyui ]]; then
+        info "[SKIP] $label: ComfyUI is running or busy"
+        event skipped "$label: ComfyUI is running or busy"
     else
         error "$label failed (exit $rc)"
         ((FAILED+=1))
