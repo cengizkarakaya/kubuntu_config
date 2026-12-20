@@ -4,11 +4,12 @@ import contextlib
 import io
 import json
 import os
-from pathlib import Path
 import runpy
 import subprocess
 import sys
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -22,13 +23,13 @@ def disk(name, model, size, children, **fields):
 
 DATA = [
     disk("nvme1n1", "Demo NVMe", 2000 * GIB, [
-        dict(name="nvme1n1p1", fstype="vfat", mountpoints=["/boot/efi"]),
+        {"name": "nvme1n1p1", "fstype": "vfat", "mountpoints": ["/boot/efi"]},
         {"name": "nvme1n1p2", "fstype": "ext4", "mountpoints": ["/"], "fsavail": 1200 * GIB, "fsuse%": "33%"},
     ]),
     disk("nvme0n1", "Demo NTFS SSD", 475 * GIB, [
-        dict(name="nvme0n1p1", fstype="vfat", parttype="c12a7328-f81f-11d2-ba4b-00a0c93ec93b", label="EFI-test"),
-        dict(name="nvme0n1p2", fstype="ntfs", parttype="de94bba4-06d1-4d40-a16a-bfd50179d6ac", label="Recovery"),
-        dict(name="nvme0n1p3", fstype="ntfs", label="Windows", mountpoints=[None]),
+        {"name": "nvme0n1p1", "fstype": "vfat", "parttype": "c12a7328-f81f-11d2-ba4b-00a0c93ec93b", "label": "EFI-test"},
+        {"name": "nvme0n1p2", "fstype": "ntfs", "parttype": "de94bba4-06d1-4d40-a16a-bfd50179d6ac", "label": "Recovery"},
+        {"name": "nvme0n1p3", "fstype": "ntfs", "label": "Windows", "mountpoints": [None]},
     ]),
     disk("sda", "Demo USB", 32 * GIB, [
         {"name": "sda1", "fstype": "exfat", "label": "USB\nEtiket", "mountpoints": ["/media/demo"],
@@ -93,8 +94,6 @@ class DiskSummaryTest(unittest.TestCase):
         self.assertIn("--color", result.stdout)
 
     def setUp(self):
-        import tempfile
-
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
 
 
