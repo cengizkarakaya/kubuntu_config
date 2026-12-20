@@ -69,7 +69,7 @@ class DiskSummaryTest(unittest.TestCase):
 
     def test_bar_and_colors(self):
         out, _, _ = self.render(DATA, "--color=always")
-        self.assertIn("\x1b[1;38;2;183;243;255mDemo NVMe\x1b[0m", out)
+        self.assertIn("\x1b[1;38;2;255;231;102mDemo NVMe\x1b[0m", out)
         self.assertIn("\x1b[92m" + "█" * 7, out)
         self.assertIn("\x1b[91m" + "█" * 19, out)
         self.assertNotIn("\x1b", self.render(DATA, "--color=never")[0])
